@@ -14,6 +14,7 @@
  * Main dashboard showing:
  * - Welcome card with stats and quick actions
  * - Community news with latest models and forum topics
+ * - Active schedules with their runs and newest result
  * - Getting started section with configuration entry points
  * - Saved configuration presets
  * - Forecast journal with job history
@@ -24,6 +25,7 @@ import { CommunityNewsCard } from '@/features/dashboard/components/CommunityNews
 import { ConfigPresetsSection } from '@/features/dashboard/components/ConfigPresetsSection'
 import { ForecastJournal } from '@/features/dashboard/components/ForecastJournal'
 import { GettingStartedSection } from '@/features/dashboard/components/GettingStartedSection'
+import { SchedulesSection } from '@/features/dashboard/components/SchedulesSection'
 import { WelcomeCard } from '@/features/dashboard/components/WelcomeCard'
 import { ListPageContainer } from '@/components/common/ListPageContainer'
 
@@ -35,6 +37,8 @@ function DashboardPage() {
         <WelcomeCard />
         <CommunityNewsCard />
       </div>
+
+      <SchedulesSection />
 
       {/* Row 2: Getting Started */}
       <GettingStartedSection />

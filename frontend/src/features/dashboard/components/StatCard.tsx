@@ -50,7 +50,7 @@ export function StatCard({
       )}
     >
       <div className="mb-1 flex items-start justify-between">
-        <span className="text-sm tracking-wider text-muted-foreground uppercase">
+        <span className="text-left text-sm tracking-wider text-muted-foreground uppercase">
           {label}
         </span>
         {statusDot && (

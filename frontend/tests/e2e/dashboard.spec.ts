@@ -83,7 +83,7 @@ test.describe('Dashboard Content', () => {
   test('stat cards display system information', async ({ page }) => {
     // Look for stat card labels
     const systemStatus = page.getByText('System status')
-    const availableModels = page.getByText('Available models')
+    const availableModels = page.getByText('Models', { exact: true })
 
     if (
       await systemStatus

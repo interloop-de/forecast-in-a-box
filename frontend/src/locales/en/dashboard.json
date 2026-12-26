@@ -14,12 +14,13 @@
       "systemDown": "System down",
       "notOperational": "Not operational",
       "currently": {
-        "running": "Currently running",
-        "preparing": "Currently preparing",
-        "submitted": "Currently submitted"
+        "running": "Running",
+        "preparing": "Preparing",
+        "submitted": "Submitted"
       },
       "activeForecasts": "Active runs",
       "availableModels": "Available models",
+      "models": "Models",
       "of": "of {{total}}",
       "downloadedModels": "Downloaded models",
       "totalForecasts": "Total runs",
@@ -44,6 +45,17 @@
       "notDownloaded": "Not downloaded",
       "total": "Total models",
       "manage": "Manage models"
+    },
+    "schedules": {
+      "enabled": "{{count}} enabled",
+      "disabled": "{{count}} disabled",
+      "failed_one": "{{count}} last run failed",
+      "failed_other": "{{count}} last runs failed",
+      "none": "None yet",
+      "noneHint": "No workflow runs automatically",
+      "unknown": "Unknown",
+      "loadFailed": "The schedules could not be loaded",
+      "total": "Total schedules"
     },
     "actions": {
       "managePlugins": "Manage plugins",
@@ -82,6 +94,20 @@
     },
     "viewAllTemplates": "View all templates",
     "bookmarkHint": "Bookmark templates on the Workflows page to show them here first."
+  },
+  "schedules": {
+    "title": "Schedules",
+    "subtitle": "The runs of your active schedules",
+    "viewAll": "All schedules",
+    "viewAllCount": "All {{count}} schedules",
+    "newest": "Newest result",
+    "openNewest": "Open the newest result of {{name}}: {{time}}",
+    "baseTime": "Base time {{time}}",
+    "next": "Next {{time}}",
+    "lastFailed": "Last run failed",
+    "noCompleted": "No completed run yet",
+    "noPlot": "The newest run has no plot that can still be shown",
+    "loadFailed": "The runs could not be loaded"
   },
   "presets": {
     "title": "My workflows",

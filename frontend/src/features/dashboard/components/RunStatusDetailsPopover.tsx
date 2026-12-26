@@ -14,13 +14,16 @@
  * Shows job status breakdown in a popover (mirrors StatusDetailsPopover pattern)
  */
 
-import { ArrowRight, Clock, RefreshCw } from 'lucide-react'
+import { ArrowRight, Play, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { JobStatus } from '@/api/types/job.types'
 import { useJobStatusCounts } from '@/api/hooks/useJobStatusCounts'
-import { getJobStatusVariant } from '@/features/executions/utils/job-status'
+import {
+  getJobStatusVariant,
+  getStatusMarkClass,
+} from '@/features/executions/utils/job-status'
 import { SummaryPopover } from '@/components/common/SummaryPopover'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -50,7 +53,6 @@ interface StatusRowProps {
 
 function StatusRow({ status, count, isLoading, runId }: StatusRowProps) {
   const variant = getJobStatusVariant(status)
-  const dotColor = variant.dotClass
   const rowClass =
     'flex items-center justify-between rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50'
 
@@ -60,8 +62,7 @@ function StatusRow({ status, count, isLoading, runId }: StatusRowProps) {
         <span
           className={cn(
             'h-1.5 w-1.5 rounded-full',
-            dotColor,
-            status === 'running' && count > 0 && 'animate-pulse',
+            count > 0 ? getStatusMarkClass(status) : variant.dotClass,
           )}
         />
         <span className="text-sm">{variant.label}</span>
@@ -115,7 +116,7 @@ export function RunStatusDetailsPopover({
           to="/execute"
           className="flex items-center gap-2 transition-colors hover:text-primary"
         >
-          <Clock className="h-4 w-4 text-primary" />
+          <Play className="h-4 w-4 text-primary" />
           {t('welcome.stats.executionStatus')}
         </Link>
       }

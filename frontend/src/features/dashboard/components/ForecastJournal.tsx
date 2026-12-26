@@ -8,29 +8,45 @@
  * does it submit to any jurisdiction.
  */
 
+import { useMemo } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
-import type { JobExecutionDetail } from '@/api/types/job.types'
+import { useJobStatusCounts } from '@/api/hooks/useJobStatusCounts'
 import { useRecentRuns } from '@/api/hooks/useJobs'
+import { useScheduleOfRun } from '@/features/journal/data/useScheduleOfRun'
+import { foldSchedules } from '@/features/journal/grouping/group-runs'
 import { useForecastRuns } from '@/features/journal/data/useForecastRuns'
 import { ForecastRunList } from '@/features/journal/components/ForecastRunList'
 import { H2 } from '@/components/base/typography'
 import { Button } from '@/components/ui/button'
 
 /** Overview shows the latest runs and hands off to Execute for the rest. */
-const RECENT_RUN_COUNT = 5
-const EMPTY_RUNS: ReadonlyArray<JobExecutionDetail> = []
+const RECENT_ENTRIES = 5
+const NEWEST_RUNS = 20
 
 export function ForecastJournal() {
   const { t } = useTranslation('journal')
-  const { data, isLoading } = useRecentRuns(RECENT_RUN_COUNT)
-  const { runs, toggleBookmark } = useForecastRuns(data ?? EMPTY_RUNS)
+  const { data: newest, isLoading } = useRecentRuns(NEWEST_RUNS)
+  const { runs: all, isLoading: isAllLoading } = useJobStatusCounts()
+  const { byBlueprint, isPending } = useScheduleOfRun()
+  // The newest runs refresh more often than the long list.
+  const shown = useMemo(() => {
+    const live = new Set(newest?.map((run) => run.run_id))
+    return foldSchedules(
+      [...(newest ?? []), ...all.filter((run) => !live.has(run.run_id))],
+      (run) => byBlueprint.get(run.blueprint_id)?.experiment_id ?? null,
+    )
+      .slice(0, RECENT_ENTRIES)
+      .flatMap((entry) => entry.runs)
+  }, [newest, all, byBlueprint])
+  const { runs, toggleBookmark } = useForecastRuns(shown)
 
   return (
     <ForecastRunList
       runs={runs}
-      isLoading={isLoading}
+      isLoading={isLoading || isAllLoading || isPending}
+      groupBy="schedule"
       onToggleBookmark={toggleBookmark}
       emptyText={t('noRunsYet')}
       emptyAction={

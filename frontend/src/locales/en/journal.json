@@ -35,8 +35,7 @@
     "older": "Older"
   },
   "group": {
-    "untagged": "Untagged",
-    "unscheduled": "Unscheduled"
+    "untagged": "Untagged"
   },
   "flow": {
     "label": "Workflow block flow"
@@ -128,9 +127,5 @@
     "more": "Show {{count}} more",
     "openSchedule": "Open schedule",
     "lastRun": "last run {{time}}"
-  },
-  "scheduleFallback": "Schedule {{id}}",
-  "attempts": {
-    "attempt": "Attempt {{number}}"
   }
 }

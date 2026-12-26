@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Play,
   Puzzle,
   Settings2,
   TrendingDown,
@@ -28,10 +29,15 @@ import { useTranslation } from 'react-i18next'
 import { StatCard } from './StatCard'
 import { QuickActionButton } from './QuickActionButton'
 import { RunActivityPopover } from './RunActivityPopover'
+import { ScheduleStatCard } from './ScheduleStatCard'
 import { RunStatusDetailsPopover } from './RunStatusDetailsPopover'
 import { ModelSummaryPopover } from './ModelSummaryPopover'
 import type { ReactNode } from 'react'
 import type { TrafficLightStatus } from '@/types/status.types'
+import {
+  getStatusBarColor,
+  getStatusMarkClass,
+} from '@/features/executions/utils/job-status'
 import { useArtifacts } from '@/api/hooks/useArtifacts'
 import { useStatus } from '@/api/hooks/useStatus'
 import { RUN_WINDOW, useJobStatusCounts } from '@/api/hooks/useJobStatusCounts'
@@ -108,15 +114,18 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
   const activeStatus =
     counts.running > 0
       ? {
+          status: 'running' as const,
           label: t('welcome.stats.currently.running'),
           count: counts.running,
         }
       : counts.preparing > 0
         ? {
+            status: 'preparing' as const,
             label: t('welcome.stats.currently.preparing'),
             count: counts.preparing,
           }
         : {
+            status: 'submitted' as const,
             label: t('welcome.stats.currently.submitted'),
             count: counts.submitted,
           }
@@ -171,8 +180,8 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
       </H2>
 
       {/* Stats Grid */}
-      <CardContent className="mb-6 p-0">
-        <div className="grid grid-cols-2 gap-4">
+      <CardContent className="@container mb-6 p-0">
+        <div className="grid grid-cols-2 gap-4 @xl:grid-cols-3">
           {/* System Status */}
           <StatusDetailsPopover align="start">
             <StatCard
@@ -195,7 +204,7 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
           <RunStatusDetailsPopover align="start">
             <StatCard
               label={activeStatus.label}
-              icon={<Clock className="h-4 w-4" />}
+              icon={<Play className="h-4 w-4" />}
               value={
                 <>
                   {isJobCountLoading ? (
@@ -206,7 +215,12 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
                     </span>
                   )}
                   {activeStatus.count > 0 && (
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+                    <span
+                      className={cn(
+                        'h-1.5 w-1.5 rounded-full',
+                        getStatusMarkClass(activeStatus.status),
+                      )}
+                    />
                   )}
                   {counts.running > 0 && (
                     <span className="flex grow items-center gap-2">
@@ -215,7 +229,10 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
                       </span>
                       <span className="h-1.5 grow overflow-hidden rounded-full bg-muted">
                         <span
-                          className="block h-full rounded-full bg-amber-500 transition-all"
+                          className={cn(
+                            'block h-full rounded-full transition-all',
+                            getStatusBarColor('running'),
+                          )}
                           style={{ width: `${runningProgress}%` }}
                         />
                       </span>
@@ -231,7 +248,7 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
           {/* Available Models */}
           <ModelSummaryPopover align="start">
             <StatCard
-              label={t('welcome.stats.availableModels')}
+              label={t('welcome.stats.models')}
               icon={<Box className="h-4 w-4" />}
               value={
                 <span className="text-lg font-semibold">
@@ -287,6 +304,11 @@ export function WelcomeCard({ className }: WelcomeCardProps) {
               className="cursor-pointer transition-colors hover:bg-muted/80"
             />
           </RunActivityPopover>
+
+          {/* Schedules */}
+          <div className="col-span-2 grid">
+            <ScheduleStatCard />
+          </div>
         </div>
       </CardContent>
 
