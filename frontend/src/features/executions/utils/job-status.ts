@@ -45,3 +45,11 @@ export function getStatusBadgeClasses(status: JobStatus): string {
 export function getStatusBarColor(status: JobStatus): string {
   return getJobStatusVariant(status).barClass
 }
+
+/** Colour of a run's mark; a light moves through it while the run is worked on. */
+export function getStatusMarkClass(status: JobStatus): string {
+  const isWorking = status === 'preparing' || status === 'running'
+  return isWorking
+    ? `${getStatusBarColor(status)} run-mark-working`
+    : getStatusBarColor(status)
+}

@@ -13,7 +13,10 @@ import type {
   BlockFactoryCatalogue,
   FableBuilderV1,
 } from '@/api/types/fable.types'
-import { buildDefaultJobName } from '@/features/executions/utils/job-name'
+import {
+  buildDefaultJobName,
+  withoutTimestamp,
+} from '@/features/executions/utils/job-name'
 import { useUiStore } from '@/stores/uiStore'
 
 const CATALOGUE: BlockFactoryCatalogue = {
@@ -179,5 +182,16 @@ describe('buildDefaultJobName', () => {
         now: FIXED_NOW,
       }),
     ).toBe('Anemoi Source · Zarr Output · 2025-12-02')
+  })
+})
+
+describe('withoutTimestamp', () => {
+  it.each([
+    ['Model · Map Plot · 2026-12-21 03:52', 'Model · Map Plot'],
+    ['Model · 2026-12-21 · 2026-12-22 04:00', 'Model'],
+    ['Storm of 2026-12-21', 'Storm of 2026-12-21'],
+    ['2026-12-21 03:52 · Model', '2026-12-21 03:52 · Model'],
+  ])('%s', (name, expected) => {
+    expect(withoutTimestamp(name)).toBe(expected)
   })
 })

@@ -131,6 +131,7 @@
     "hideExpression": "Hide cron expression",
     "humanReadable": {
       "everyHour": "Every hour",
+      "everyMinutes": "Every {{count}} minutes",
       "everyHourAtMinute": "Every hour at minute {{minute}}",
       "everyDayAt": "Every day at {{time}} {{zone}}",
       "everyDayOfWeekAt": "Every {{day}} at {{time}} {{zone}}"

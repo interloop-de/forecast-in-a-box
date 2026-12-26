@@ -13,6 +13,7 @@ import type { JobStatus } from '@/api/types/job.types'
 import {
   getStatusBadgeClasses,
   getStatusBarColor,
+  getStatusMarkClass,
 } from '@/features/executions/utils/job-status'
 
 const ALL_STATUSES: Array<JobStatus> = [
@@ -79,5 +80,14 @@ describe('getStatusBarColor', () => {
     for (const status of ALL_STATUSES) {
       expect(getStatusBarColor(status)).toBeTruthy()
     }
+  })
+})
+
+describe('getStatusMarkClass', () => {
+  it('moves only while a run is being worked on', () => {
+    const working = ALL_STATUSES.filter((status) =>
+      getStatusMarkClass(status).includes('run-mark-working'),
+    )
+    expect(working).toEqual(['preparing', 'running'])
   })
 })

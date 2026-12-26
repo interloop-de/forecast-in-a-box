@@ -19,6 +19,8 @@
  * it. Drop this module once the backend `source` field exists.
  */
 
+import { v4 as uuidv4 } from 'uuid'
+
 /** Prefix identifying an internal, non-user-facing tag. */
 export const SYSTEM_TAG_PREFIX = '__fiab:'
 
@@ -53,4 +55,34 @@ export function withoutOneoffTag(
   tags: ReadonlyArray<string> | null | undefined,
 ): Array<string> {
   return tags ? tags.filter((tag) => tag !== ONEOFF_TAG) : []
+}
+
+/**
+ * Names the schedule that a schedule took over from.
+ *
+ * A change of a schedule's workflow or name creates a new schedule and disables
+ * the old one. The tag keeps both together as one schedule with one history.
+ */
+const REPLACES_TAG_PREFIX = `${SYSTEM_TAG_PREFIX}replaces__:`
+
+/** Tag list of a schedule that takes over from `scheduleId`. */
+export function withReplacesTag(
+  tags: ReadonlyArray<string>,
+  scheduleId: string,
+): Array<string> {
+  return [...stripSystemTags(tags), `${REPLACES_TAG_PREFIX}${scheduleId}`]
+}
+
+/** Id of the schedule that this one took over from. */
+export function replacedScheduleId(
+  tags: ReadonlyArray<string> | null | undefined,
+): string | undefined {
+  return tags
+    ?.find((tag) => tag.startsWith(REPLACES_TAG_PREFIX))
+    ?.slice(REPLACES_TAG_PREFIX.length)
+}
+
+/** Tag that only the schedule made by one change carries. */
+export function newChangeTag(): string {
+  return `${SYSTEM_TAG_PREFIX}change__:${uuidv4()}`
 }

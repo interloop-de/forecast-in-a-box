@@ -11,6 +11,7 @@
 /** Split coordinates of run outputs: ordering, stepping and filtering. */
 
 import type { OutputItem } from './types'
+import type { FableBuilderV1 } from '@/api/types/fable.types'
 
 /** One split coordinate as sent by the backend, e.g. ["step", "6"]. */
 export type OutputDim = readonly [key: string, value: string]
@@ -68,6 +69,20 @@ export function compareDims(a: OutputItem, b: OutputItem): number {
     if (cmp !== 0) return cmp
   }
   return 0
+}
+
+/** Orders plots by the place of their block in the workflow, then by coordinates. */
+export function byWorkflowOrder(
+  builder: FableBuilderV1 | undefined,
+): (a: OutputItem, b: OutputItem) => number {
+  const ranks = new Map(
+    Object.keys(builder?.blocks ?? {}).map((id, i) => [id, i]),
+  )
+  const rank = (item: OutputItem) => ranks.get(item.originalBlock) ?? ranks.size
+  return (a, b) =>
+    rank(a) - rank(b) ||
+    a.originalBlock.localeCompare(b.originalBlock) ||
+    compareDims(a, b)
 }
 
 /** Distinct values per setting then dimension, with counts. */

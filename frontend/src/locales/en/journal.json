@@ -35,16 +35,11 @@
   "flow": {
     "label": "Workflow block flow"
   },
-  "scheduleFallback": "Schedule {{id}}",
   "facet": {
     "model": "Model",
     "output": "Output",
     "tag": "Tag",
     "date": "Date"
-  },
-  "attempts": {
-    "label": "{{count}} attempts",
-    "attempt": "Attempt {{number}}"
   },
   "status": {
     "submitted": "Submitted",
@@ -74,13 +69,13 @@
     "removeFromPreset": "Remove from my workflows",
     "delete": "Delete",
     "preset": "Saved workflow",
-    "scheduled": "Scheduled",
     "moreOptions": "More options",
     "openSchedule": "Open schedule",
     "filterBySchedule": "Show runs of schedule {{name}}",
-    "compareWithPrevious": "Compare with previous run",
     "select": "Select {{name}}",
-    "notComparable": "No stored GRIB output to show on the map"
+    "notComparable": "No stored GRIB output to show on the map",
+    "scheduled": "Scheduled",
+    "compareWithPrevious": "Compare with previous run"
   },
   "metadata": {
     "title": "Edit run details",
@@ -118,8 +113,13 @@
     "selectTwoHint": "Tick two completed runs to compare them on the map",
     "selectedCount_one": "{{count}} run selected",
     "selectedCount_other": "{{count}} runs selected",
-    "compareSelected": "Compare selected",
     "clear": "Clear",
+    "compareSelected": "Compare selected",
     "noOutput": "Neither run has a stored GRIB output to show on the map"
+  },
+  "scheduleFallback": "Schedule {{id}}",
+  "attempts": {
+    "label": "{{count}} attempts",
+    "attempt": "Attempt {{number}}"
   }
 }

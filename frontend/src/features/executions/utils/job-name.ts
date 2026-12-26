@@ -111,6 +111,11 @@ export function buildDefaultJobName({
   return truncate(parts.join(' · '))
 }
 
+/** A name without the date and time that a default name ends with. */
+export function withoutTimestamp(name: string): string {
+  return name.replace(/(?: · \d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)+$/, '')
+}
+
 function truncate(raw: string): string {
   if (raw.length <= MAX_LENGTH) return raw
   return `${raw.slice(0, MAX_LENGTH - 1)}…`

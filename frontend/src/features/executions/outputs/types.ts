@@ -39,6 +39,8 @@ export interface OutputItem {
   blockName: string
   /** Split coordinates, e.g. [["param", "167"], ["step", "6"]]. */
   dims?: ReadonlyArray<OutputDim>
+  /** Params its block was set to plot, sorted; absent when unknown. */
+  params?: ReadonlyArray<string>
   /** Differing block options, keyed `setting:<option>`. */
   settings?: ReadonlyArray<OutputDim>
   /** Short coordinate label, e.g. 2t and step 6. */
@@ -91,6 +93,37 @@ export interface ViewerProps {
   navIndex?: { current: number; total: number }
   /** Rendered below the stage, e.g. the output filmstrip. */
   footer?: ReactNode
+  /** Comparison with the same plot of another attempt or run; image viewers only. */
+  compare?: ViewerCompare
+}
+
+/** What tells one run apart from another. */
+export interface RunIdentity {
+  name: string
+  createdAt: string
+  /** Epoch ms; null when unknown. */
+  baseTime: number | null
+}
+
+export type CompareMode = 'side' | 'swipe' | 'flicker'
+
+export interface ViewerCompare {
+  /** Header control that starts a comparison. */
+  control?: ReactNode
+  /** Set while a comparison is on. */
+  active?: {
+    mode: CompareMode
+    /** Between the header and the plots: layout, link and what each side shows. */
+    bar?: ReactNode
+    /** What tells the sides apart, for the image descriptions. */
+    names: Record<'a' | 'b', string>
+    /** Side the header arrows move; undefined when both move together. */
+    keysMove?: 'a' | 'b'
+    /** The other side's output; null when it has none to show. */
+    item: OutputItem | null
+    /** Shown in place of a missing output. */
+    note?: string
+  }
 }
 
 export interface OutputAdapter {

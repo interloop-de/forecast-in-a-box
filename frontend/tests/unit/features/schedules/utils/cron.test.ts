@@ -169,3 +169,32 @@ describe('formatLocalDateTime', () => {
     )
   })
 })
+
+describe('cronToHumanReadable for custom patterns', () => {
+  it('words steps and several times a day', () => {
+    expect(cronToHumanReadable('*/15 * * * *', 'UTC')).toBe('Every 15 minutes')
+    expect(cronToHumanReadable('40 5,17 * * *', 'UTC')).toBe(
+      'Every day at 05:40, 17:40 UTC',
+    )
+  })
+
+  it('does not claim an even gap that a step does not have', () => {
+    // Fires at minute 0 and 45 of each hour.
+    expect(cronToHumanReadable('*/45 * * * *', 'UTC')).toBe('*/45 * * * *')
+  })
+
+  it('does not word hours that do not exist', () => {
+    expect(cronToHumanReadable('0 6,25 * * *', 'UTC')).toBe('0 6,25 * * *')
+    expect(cronToHumanReadable('60 6,7 * * *', 'UTC')).toBe('60 6,7 * * *')
+  })
+
+  it('does not take every minute for a fixed one', () => {
+    expect(cronToHumanReadable('* * * * *', 'UTC')).toBe('* * * * *')
+    expect(cronToHumanReadable('* 9 * * *', 'UTC')).toBe('* 9 * * *')
+  })
+
+  it('shows what it cannot word', () => {
+    expect(cronToHumanReadable('0 6 1 * *', 'UTC')).toBe('0 6 1 * *')
+    expect(cronToHumanReadable('0 6 * * 1-5', 'UTC')).toBe('0 6 * * 1-5')
+  })
+})

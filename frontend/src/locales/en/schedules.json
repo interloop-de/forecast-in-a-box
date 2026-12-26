@@ -6,13 +6,11 @@
   },
   "detail": {
     "backLink": "Schedules",
+    "timingDisabled": "{{timing}} · disabled",
     "untitledSchedule": "Untitled schedule",
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "createdBy": "Created by",
-    "createdAt": "Created",
     "updatedAt": "Last updated",
-    "nextRun": "Next run",
     "maxDelay": "Max delay",
     "maxDelayValue": "{{hours}} hours",
     "cronExpression": "Schedule",
@@ -20,11 +18,14 @@
     "noRuns": "No runs yet",
     "scheduledAt": "Scheduled at",
     "trigger": "Trigger",
-    "status": "Status",
     "jobId": "Run ID",
     "attempts": "Attempts",
     "rerun": "Re-run",
-    "configuration": "Workflow"
+    "configuration": "Workflow",
+    "createdBy": "Created by",
+    "createdAt": "Created",
+    "nextRun": "Next run",
+    "status": "Status"
   },
   "filter": {
     "all": "All",
@@ -41,6 +42,7 @@
     "rerunSuccess": "Run re-triggered successfully",
     "enableSuccess": "Schedule enabled",
     "disableSuccess": "Schedule disabled",
+    "delete": "Delete schedule",
     "editSchedule": "Edit schedule",
     "scheduleUpdated": "Schedule updated successfully"
   },

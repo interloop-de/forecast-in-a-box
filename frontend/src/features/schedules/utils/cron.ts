@@ -85,7 +85,7 @@ export function cronToHumanReadable(
   timeZone: string,
 ): string {
   const parsed = parseCronForUI(cronExpr)
-  if (!parsed) return cronExpr
+  if (!parsed) return describePattern(cronExpr, timeZone) ?? cronExpr
 
   switch (parsed.frequency) {
     case 'hourly':
@@ -112,6 +112,32 @@ export function cronToHumanReadable(
     default:
       return cronExpr
   }
+}
+
+const EVERY_N_MINUTES = /^\*\/(\d{1,2}) \* \* \* \*$/
+const DAILY_AT_HOURS = /^(\d{1,2}) (\d{1,2}(?:,\d{1,2})+) \* \* \*$/
+
+/** Words for patterns that the form offers only as a custom expression. */
+function describePattern(cronExpr: string, timeZone: string): string | null {
+  const text = cronExpr.trim().replace(/\s+/g, ' ')
+  const [, step] = EVERY_N_MINUTES.exec(text) ?? []
+  // Other steps leave a shorter gap at the full hour.
+  if (Number(step) > 1 && 60 % Number(step) === 0) {
+    return i18n.t('executions:cron.humanReadable.everyMinutes', {
+      count: Number(step),
+    })
+  }
+  const [, minute, hours] = DAILY_AT_HOURS.exec(text) ?? []
+  if (!hours || Number(minute) > 59) return null
+  if (hours.split(',').some((hour) => Number(hour) > 23)) return null
+  const times = hours.split(',').map((hour) => {
+    const local = utcHourMinuteToLocal(Number(hour), Number(minute), timeZone)
+    return formatHourMinute(local.hour, local.minute)
+  })
+  return i18n.t('executions:cron.humanReadable.everyDayAt', {
+    time: times.sort().join(', '),
+    zone: timeZoneOffsetLabel(timeZone, new Date()),
+  })
 }
 
 /**
@@ -144,12 +170,15 @@ export function parseCronForUI(cronExpr: string): CronPreset | null {
   const parts = cronExpr.trim().split(/\s+/)
   if (parts.length !== 5) return null
 
+  // Lists, ranges and steps are none of the presets.
+  if (parts.some((part) => !/^(\*|\d+)$/.test(part))) return null
   const [minuteStr, hourStr, dayOfMonth, month, dayOfWeekStr] = parts
 
   // All must be valid for preset patterns
   if (month !== '*' || dayOfMonth !== '*') return null
 
-  const minute = minuteStr === '*' ? 0 : parseInt(minuteStr, 10)
+  // Every minute (`*`) is not a preset either.
+  const minute = parseInt(minuteStr, 10)
   if (isNaN(minute) || minute < 0 || minute > 59) return null
 
   // Hourly: N * * * *

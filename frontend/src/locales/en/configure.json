@@ -61,7 +61,6 @@
     "parseFailed": "Failed to parse workflow file",
     "readFailed": "Failed to read file",
     "readUnknownError": "Unknown read error",
-    "reviewSubmit": "Review & submit",
     "runOnce": "Run once",
     "runOnSchedule": "Run on schedule",
     "submitOptions": "More submit options",
@@ -73,7 +72,8 @@
     "undo": "Undo",
     "redo": "Redo",
     "file": "File",
-    "moreTags": "+{{count}}"
+    "moreTags": "+{{count}}",
+    "reviewSubmit": "Review & submit"
   },
   "blockCount_one": "{{count}} block",
   "blockCount_other": "{{count}} blocks",
