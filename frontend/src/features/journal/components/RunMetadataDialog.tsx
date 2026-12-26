@@ -22,6 +22,11 @@ import {
 } from '@/lib/system-tags'
 import { showToast } from '@/lib/toast'
 import { TagInput } from '@/components/common/TagInput'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import {
+  findGroupByBlueprint,
+  scheduleName,
+} from '@/features/schedules/utils/schedule-groups'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -49,6 +54,8 @@ export function RunMetadataDialog({
 }: RunMetadataDialogProps) {
   const { t } = useTranslation('journal')
   const upsertFable = useUpsertFable()
+  const { groups } = useScheduleGroups()
+  const scheduleGroup = findGroupByBlueprint(groups, blueprint?.blueprint_id)
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -93,7 +100,13 @@ export function RunMetadataDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('metadata.title')}</DialogTitle>
-          <DialogDescription>{t('metadata.description')}</DialogDescription>
+          <DialogDescription>
+            {scheduleGroup
+              ? t('metadata.descriptionScheduled', {
+                  name: scheduleName(scheduleGroup.current),
+                })
+              : t('metadata.description')}
+          </DialogDescription>
         </DialogHeader>
 
         <form

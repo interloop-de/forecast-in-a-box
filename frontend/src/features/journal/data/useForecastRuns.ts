@@ -10,7 +10,6 @@
 
 import { useCallback, useMemo } from 'react'
 import { useQueries } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { JobExecutionDetail } from '@/api/types/job.types'
 import type { FableRetrieveResponse } from '@/api/types/fable.types'
@@ -20,7 +19,8 @@ import {
   useBlockCatalogue,
   useListBlueprints,
 } from '@/api/hooks/useFable'
-import { useSchedules } from '@/api/hooks/useSchedules'
+import { useScheduleOfRun } from '@/features/journal/data/useScheduleOfRun'
+import { scheduleName } from '@/features/schedules/utils/schedule-groups'
 import { retrieveFable } from '@/api/endpoints/fable'
 import { ApiClientError } from '@/api/client'
 import { isOneoffBlueprint } from '@/lib/system-tags'
@@ -36,10 +36,9 @@ export function useForecastRuns(runs: ReadonlyArray<JobExecutionDetail>): {
   runs: Array<ForecastRunViewModel>
   toggleBookmark: (runId: string) => void
 } {
-  const { t } = useTranslation('journal')
   const { data: catalogue } = useBlockCatalogue()
   const { data: blueprintList } = useListBlueprints(1, 50)
-  const { data: scheduleList } = useSchedules(1, 100)
+  const { byBlueprint: scheduleByBlueprint, triggerOf } = useScheduleOfRun()
   const { bookmarks, toggleBookmark } = useRunFavourites()
 
   // Saved-preset ids — used to flag runs whose config was forked from one.
@@ -54,24 +53,6 @@ export function useForecastRuns(runs: ReadonlyArray<JobExecutionDetail>): {
       ),
     [blueprintList],
   )
-
-  // A schedule's runs all carry its blueprint id, so map blueprint → schedule
-  // name for the "Scheduled" chip and group-by-schedule. (/run/list carries no
-  // experiment id; backend enrichment would make this exact.)
-  const scheduleByBlueprint = useMemo(() => {
-    const byBlueprint = new Map<string, { id: string; name: string }>()
-    for (const schedule of scheduleList?.experiments ?? []) {
-      byBlueprint.set(schedule.blueprint_id, {
-        id: schedule.experiment_id,
-        name:
-          schedule.display_name?.trim() ||
-          t('scheduleFallback', {
-            id: schedule.experiment_id.slice(0, 8),
-          }),
-      })
-    }
-    return byBlueprint
-  }, [scheduleList, t])
 
   const blueprintIds = useMemo(
     () => [...new Set(runs.map((run) => run.blueprint_id))],
@@ -125,8 +106,10 @@ export function useForecastRuns(runs: ReadonlyArray<JobExecutionDetail>): {
         return {
           ...vm,
           fromPreset: parentId != null && presetIds.has(parentId),
-          scheduleName: schedule?.name ?? null,
-          scheduleId: schedule?.id ?? null,
+          scheduleName: schedule ? scheduleName(schedule) : null,
+          scheduleId: schedule?.experiment_id ?? null,
+          scheduleCron: schedule?.cron_expr ?? null,
+          trigger: triggerOf(run.blueprint_id),
         }
       }),
     [
@@ -136,6 +119,7 @@ export function useForecastRuns(runs: ReadonlyArray<JobExecutionDetail>): {
       bookmarks,
       presetIds,
       scheduleByBlueprint,
+      triggerOf,
     ],
   )
 

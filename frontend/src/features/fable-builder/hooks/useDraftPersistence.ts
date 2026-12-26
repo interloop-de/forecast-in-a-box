@@ -35,6 +35,8 @@ export interface FableDraft {
   fableId: string | null
   /** Template lineage — a restored fork keeps create-on-save semantics. */
   forkParentId: string | null
+  /** Schedule being edited; absent in drafts of older versions. */
+  scheduleId?: string | null
   fableName: string
   fableVersion: number | null
   savedAt: number // Date.now() when the draft was written
@@ -68,14 +70,22 @@ export function clearDraft(): void {
 
 /** Write the store's unsaved work as the workbench now (no-op when clean). */
 export function flushDraft(): void {
-  const { fable, fableId, forkParentId, fableName, fableVersion, isDirty } =
-    useFableBuilderStore.getState()
+  const {
+    fable,
+    fableId,
+    forkParentId,
+    scheduleId,
+    fableName,
+    fableVersion,
+    isDirty,
+  } = useFableBuilderStore.getState()
   try {
     if (isDirty) {
       writeStorageJson(DRAFT_KEY, {
         fable,
         fableId,
         forkParentId,
+        scheduleId,
         fableName,
         fableVersion,
         savedAt: Date.now(),

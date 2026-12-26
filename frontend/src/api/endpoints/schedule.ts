@@ -30,19 +30,30 @@ import {
 import { apiClient } from '@/api/client'
 import { API_ENDPOINTS } from '@/api/endpoints'
 
-export async function getSchedules(
-  page: number = 1,
-  pageSize: number = 10,
-  enabled?: boolean,
+/** Schedules asked for at once. */
+const PAGE_SIZE = 1000
+
+async function getSchedules(
+  page: number,
+  pageSize: number,
 ): Promise<ScheduleListResponse> {
-  const params: Record<string, string | number> = { page, page_size: pageSize }
-  if (enabled !== undefined) {
-    params.enabled = String(enabled)
-  }
   return apiClient.get(API_ENDPOINTS.schedule.list, {
-    params,
+    params: { page, page_size: pageSize },
     schema: ScheduleListResponseSchema,
   })
+}
+
+/** Every schedule: the list endpoint cannot filter. */
+export async function getAllSchedules(): Promise<
+  Array<ScheduleDefinitionResponse>
+> {
+  const first = await getSchedules(1, PAGE_SIZE)
+  const others = await Promise.all(
+    Array.from({ length: Math.max(0, first.total_pages - 1) }, (_, i) =>
+      getSchedules(i + 2, PAGE_SIZE),
+    ),
+  )
+  return [first, ...others].flatMap(({ experiments }) => experiments)
 }
 
 export async function getSchedule(
@@ -104,13 +115,15 @@ export async function getScheduleRuns(
   })
 }
 
+/** Null for a schedule without a next run; the backend answers with a sentence then. */
 export async function getScheduleNextRun(
   experimentId: string,
-): Promise<string> {
-  return apiClient.get(API_ENDPOINTS.schedule.nextRun, {
+): Promise<string | null> {
+  const answer = await apiClient.get<string>(API_ENDPOINTS.schedule.nextRun, {
     params: { experiment_id: experimentId },
     schema: z.string(),
   })
+  return Number.isNaN(Date.parse(answer)) ? null : answer
 }
 
 export async function getScheduleCurrentTime(): Promise<string> {

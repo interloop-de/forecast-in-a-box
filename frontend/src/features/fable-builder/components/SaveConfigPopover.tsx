@@ -25,6 +25,7 @@ import { useFableRetrieve, useUpsertFable } from '@/api/hooks/useFable'
 import { useFableBuilderStore } from '@/features/fable-builder/stores/fableBuilderStore'
 import { showToast } from '@/lib/toast'
 import { formatInZone, getAppTimeZone } from '@/lib/datetime'
+import { useSavesInPlace } from '@/features/fable-builder/hooks/useSavesInPlace'
 import { stripSystemTags } from '@/lib/system-tags'
 import { TagInput } from '@/components/common/TagInput'
 import { Badge } from '@/components/ui/badge'
@@ -125,9 +126,13 @@ export function SaveConfigPopover({
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = isControlled ? open : internalOpen
 
-  const effectiveFableId = fableId ?? storeFableId
-  const isUpdate = !!effectiveFableId
-  const { data: fableData } = useFableRetrieve(effectiveFableId)
+  const scheduleId = useFableBuilderStore((s) => s.scheduleId)
+
+  const effectiveFableId = storeFableId ?? fableId
+  const { data: fableData, isLoading: isFableLoading } =
+    useFableRetrieve(effectiveFableId)
+  const isUpdate = useSavesInPlace(effectiveFableId)
+  const isFixed = !!effectiveFableId && !isUpdate
 
   const generateDefaultTitle = () =>
     t('configure:save.defaultTitle', generateDefaultTitleParts())
@@ -138,16 +143,19 @@ export function SaveConfigPopover({
 
   const summary = computeBlockSummary(fable, catalogue)
 
+  // Filled once per opening, as soon as the saved details are known.
+  const [isFilled, setFilled] = useState(false)
+  if (!isOpen && isFilled) setFilled(false)
+  if (isOpen && !isFilled && !isFableLoading) {
+    setFilled(true)
+    setTitle(
+      fableData?.display_name || storeFableName || generateDefaultTitle(),
+    )
+    setComments(fableData?.display_description || '')
+    setTags(stripSystemTags(fableData?.tags))
+  }
+
   function handleOpenChange(nextOpen: boolean) {
-    if (nextOpen) {
-      setTitle(
-        fableData?.display_name ||
-          storeFableName ||
-          t('configure:save.defaultTitle', generateDefaultTitleParts()),
-      )
-      setComments(fableData?.display_description || '')
-      setTags(stripSystemTags(fableData?.tags))
-    }
     if (isControlled) {
       onOpenChange?.(nextOpen)
     } else {
@@ -157,7 +165,7 @@ export function SaveConfigPopover({
 
   async function handleSave(asCopy: boolean = false) {
     try {
-      const isExistingUpdate = !asCopy && !!effectiveFableId
+      const isExistingUpdate = !asCopy && isUpdate
       const displayTitle =
         title.trim() ||
         t('configure:save.defaultTitle', generateDefaultTitleParts())
@@ -171,7 +179,7 @@ export function SaveConfigPopover({
           : undefined,
         parentId: isExistingUpdate
           ? (fableData?.parent_id ?? undefined)
-          : asCopy
+          : asCopy || isFixed
             ? (effectiveFableId ?? undefined)
             : (forkParentId ?? undefined),
         display_name: displayTitle,
@@ -179,10 +187,15 @@ export function SaveConfigPopover({
         tags,
       })
 
-      markSaved(result.blueprint_id, result.version, displayTitle)
+      // The schedule stays in the builder: its own update is still open.
+      if (scheduleId === null) {
+        markSaved(result.blueprint_id, result.version, displayTitle)
+      }
       handleOpenChange(false)
       showToast.success(
-        asCopy ? t('configure:save.savedAsNew') : t('configure:save.saved'),
+        asCopy || isFixed
+          ? t('configure:save.savedAsNew')
+          : t('configure:save.saved'),
       )
     } catch (error) {
       let description: string
@@ -254,46 +267,51 @@ export function SaveConfigPopover({
           {/* Block summary */}
           <BlockSummaryBadges summary={summary} />
 
-          {/* Title input */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="save-config-title">
-              {t('configure:save.titleLabel')}
-            </Label>
-            <Input
-              id="save-config-title"
-              placeholder={t('configure:save.titlePlaceholder')}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
+          <fieldset
+            disabled={isFableLoading}
+            className="flex min-w-0 flex-col gap-4"
+          >
+            {/* Title input */}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="save-config-title">
+                {t('configure:save.titleLabel')}
+              </Label>
+              <Input
+                id="save-config-title"
+                placeholder={t('configure:save.titlePlaceholder')}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
 
-          {/* Comments textarea */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="save-config-comments">
-              {t('configure:save.commentsLabel')}
-            </Label>
-            <textarea
-              id="save-config-comments"
-              rows={2}
-              placeholder={t('configure:save.commentsPlaceholder')}
-              value={comments}
-              onChange={(e) => setComments(e.target.value)}
-              className="w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
-            />
-          </div>
+            {/* Comments textarea */}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="save-config-comments">
+                {t('configure:save.commentsLabel')}
+              </Label>
+              <textarea
+                id="save-config-comments"
+                rows={2}
+                placeholder={t('configure:save.commentsPlaceholder')}
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                className="w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+              />
+            </div>
 
-          {/* Tags input */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="save-config-tags">
-              {t('configure:save.tagsLabel')}
-            </Label>
-            <TagInput
-              id="save-config-tags"
-              tags={tags}
-              onTagsChange={setTags}
-              placeholder={t('configure:save.tagsPlaceholder')}
-            />
-          </div>
+            {/* Tags input */}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="save-config-tags">
+                {t('configure:save.tagsLabel')}
+              </Label>
+              <TagInput
+                id="save-config-tags"
+                tags={tags}
+                onTagsChange={setTags}
+                placeholder={t('configure:save.tagsPlaceholder')}
+              />
+            </div>
+          </fieldset>
 
           {/* Actions */}
           <div className="flex justify-end gap-2">
@@ -311,12 +329,17 @@ export function SaveConfigPopover({
                 variant="outline"
                 size="sm"
                 onClick={() => handleSave(true)}
-                disabled={upsertFable.isPending}
+                disabled={upsertFable.isPending || isFableLoading}
               >
                 {t('configure:save.saveAsNew')}
               </Button>
             )}
-            <Button type="submit" size="sm" disabled={upsertFable.isPending}>
+            {/* Known only then: whether this updates or makes a new one. */}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={upsertFable.isPending || isFableLoading}
+            >
               {upsertFable.isPending && (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
               )}

@@ -8,7 +8,11 @@
  * does it submit to any jurisdiction.
  */
 
-import type { ForecastRunViewModel, RunFilter } from '@/features/journal/types'
+import type {
+  ForecastRunViewModel,
+  RunFilter,
+  TriggerFilter,
+} from '@/features/journal/types'
 import type { JobStatus } from '@/api/types/job.types'
 import type {
   FacetKey,
@@ -50,6 +54,35 @@ const TAB_STATUSES: Record<
   completed: ['completed'],
   failed: ['failed'],
   stopped: ['stopped'],
+}
+
+/** Runs per status tab. */
+export function countTabs(
+  runs: ReadonlyArray<ForecastRunViewModel>,
+): Record<Exclude<RunFilter, 'bookmarked'>, number> {
+  const count = (tab: keyof typeof TAB_STATUSES) =>
+    runs.filter((run) => TAB_STATUSES[tab].includes(run.status)).length
+  return {
+    all: runs.length,
+    submitted: count('submitted'),
+    running: count('running'),
+    completed: count('completed'),
+    failed: count('failed'),
+    stopped: count('stopped'),
+  }
+}
+
+/** Keeps the runs that were started in the given way. */
+export function filterByTrigger(
+  runs: ReadonlyArray<ForecastRunViewModel>,
+  filter: TriggerFilter,
+): ReadonlyArray<ForecastRunViewModel> {
+  if (filter === 'all') return runs
+  return runs.filter(({ trigger }) =>
+    filter === 'single'
+      ? trigger === 'single'
+      : trigger === 'schedule' || trigger === 'scheduleOff',
+  )
 }
 
 /** Stopped is rare, so its tab appears only once a run was stopped. */

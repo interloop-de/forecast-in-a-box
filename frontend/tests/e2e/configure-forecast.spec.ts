@@ -430,7 +430,7 @@ test.describe('Fable Builder - Review & Validation', () => {
       test.skip(true, 'no plugin templates in this environment')
     }
 
-    // Click Review & Submit
+    // Click Review first
     const reviewButton = page.getByRole('button', { name: /review/i })
     if (await reviewButton.isVisible({ timeout: 5000 }).catch(() => false)) {
       const isDisabled = await reviewButton.isDisabled()

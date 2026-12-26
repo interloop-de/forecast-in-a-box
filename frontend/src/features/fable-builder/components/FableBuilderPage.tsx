@@ -13,6 +13,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Package } from 'lucide-react'
 import { FableBuilderHeader } from './FableBuilderHeader'
+import { UpdateScheduleDialog } from './UpdateScheduleDialog'
 import { WorkbenchShelfBanner } from './WorkbenchShelfBanner'
 import { BlockPalette } from './layout/BlockPalette'
 import { ConfigPanel } from './layout/ConfigPanel'
@@ -106,6 +107,10 @@ function getValidationErrorMessage(
 
 interface FableBuilderPageProps {
   fableId?: string
+  /** Version of fableId; absent opens the newest. */
+  version?: number
+  /** Schedule that the workflow is edited for. */
+  scheduleId?: string
   encodedState?: string
   /** Open fableId as a template: fork (create-on-save) and prefill example values */
   templateMode?: boolean
@@ -123,6 +128,8 @@ interface FableBuilderPageProps {
 
 export function FableBuilderPage({
   fableId,
+  version,
+  scheduleId,
   encodedState,
   templateMode = false,
   templatePlugin,
@@ -233,6 +240,7 @@ export function FableBuilderPage({
         useFableBuilderStore.setState({
           isDirty: true,
           forkParentId: draft.forkParentId,
+          scheduleId: draft.scheduleId ?? null,
           ...(draft.fableVersion && { fableVersion: draft.fableVersion }),
         })
         initializedRef.current = true
@@ -267,8 +275,8 @@ export function FableBuilderPage({
     data: existingFable,
     isLoading: fableLoading,
     error: fableError,
-  } = useFable(fableId ?? null)
-  const { data: fableRetrieveData } = useFableRetrieve(fableId ?? null)
+  } = useFable(fableId ?? null, version)
+  const { data: fableRetrieveData } = useFableRetrieve(fableId ?? null, version)
 
   // Coalesce keystrokes: toValidationState rebuilds nested objects, so a
   // per-keystroke validation would re-render every canvas node.
@@ -346,6 +354,7 @@ export function FableBuilderPage({
           isDirty: true,
           ...(draft.fableVersion && { fableVersion: draft.fableVersion }),
           ...(draft.forkParentId && { forkParentId: draft.forkParentId }),
+          scheduleId: draft.scheduleId ?? null,
         })
         initializedRef.current = true
         return
@@ -357,6 +366,7 @@ export function FableBuilderPage({
 
     if (fableId && existingFable) {
       setFable(existingFable, fableId)
+      useFableBuilderStore.setState({ scheduleId: scheduleId ?? null })
       // Restore saved metadata from backend without marking dirty
       if (fableRetrieveData) {
         useFableBuilderStore.setState({
@@ -373,6 +383,7 @@ export function FableBuilderPage({
     }
   }, [
     fableId,
+    scheduleId,
     existingFable,
     fableRetrieveData,
     encodedState,
@@ -520,6 +531,11 @@ export function FableBuilderPage({
     setIsValidating(isValidating || isRevalidating)
   }, [isValidating, isRevalidating, setIsValidating])
 
+  // Reopening a workflow or a quick undo clears the state of an unchanged fable.
+  const isStateCleared = useFableBuilderStore(
+    (state) => state.validationState === null && state.fable === debouncedFable,
+  )
+
   useEffect(() => {
     if (!validationResult) return
     const state = toValidationState(validationResult, debouncedFable, catalogue)
@@ -540,6 +556,7 @@ export function FableBuilderPage({
     debouncedFable,
     validationResult,
     isStaleValidation,
+    isStateCleared,
     setValidationState,
   ])
 
@@ -630,12 +647,13 @@ export function FableBuilderPage({
       {/* Lives here, not inside ReviewStep, so "Run Once" can open it straight
           from the edit canvas without first routing through the review page. */}
       <SubmitRunDialog
-        open={submitDialogOpen}
+        open={submitDialogOpen && submitDialogMode !== 'update'}
         onOpenChange={setSubmitDialogOpen}
         fable={fable}
         fableId={storeFableId}
-        initialMode={submitDialogMode}
+        initialMode={submitDialogMode === 'schedule' ? 'schedule' : 'run'}
       />
+      <UpdateScheduleDialog />
 
       {templateMode && templateParams && (
         <TemplateParamsDialog

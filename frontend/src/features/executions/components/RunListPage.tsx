@@ -12,19 +12,28 @@
  * over the full run list (the backend list has no filters). */
 
 import { useCallback, useMemo, useState } from 'react'
-import { CalendarClock } from 'lucide-react'
+import { Clock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, getRouteApi } from '@tanstack/react-router'
-import type { ForecastRunViewModel, RunFilter } from '@/features/journal/types'
+import type {
+  ForecastRunViewModel,
+  RunFilter,
+  TriggerFilter,
+} from '@/features/journal/types'
 import type { GroupBy } from '@/features/journal/grouping/group-runs'
+import { COMPARED_RUNS } from '@/features/executions/utils/run-comparison'
 import { useRunSelection } from '@/features/journal/hooks/useRunSelection'
 import { CompareSelectionBar } from '@/features/journal/components/CompareSelectionBar'
 import { Button } from '@/components/ui/button'
 import { P } from '@/components/base/typography'
 import { useJobStatusCounts } from '@/api/hooks/useJobStatusCounts'
 import { useServerTime } from '@/api/hooks/useSchedules'
+import { useScheduleOfRun } from '@/features/journal/data/useScheduleOfRun'
+import { foldSchedules } from '@/features/journal/grouping/group-runs'
 import { useForecastRuns } from '@/features/journal/data/useForecastRuns'
 import {
+  countTabs,
+  filterByTrigger,
   filterRuns,
   withStoppedFilter,
 } from '@/features/journal/utils/filter-runs'
@@ -32,6 +41,7 @@ import { pageSlice } from '@/features/journal/utils/page-slice'
 import { addToken, parseQuery } from '@/features/journal/facets/parse-query'
 import { ForecastRunList } from '@/features/journal/components/ForecastRunList'
 import { ForecastRunSearchHeader } from '@/features/journal/components/ForecastRunSearchHeader'
+import { TriggerFilterToggle } from '@/features/journal/components/TriggerFilterToggle'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { ListPageContainer } from '@/components/common/ListPageContainer'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -54,14 +64,14 @@ const route = getRouteApi('/_authenticated/execute/')
 export function RunListPage() {
   const { t } = useTranslation('executions')
   const [page, setPage] = useState(1)
-  const selection = useRunSelection(2)
+  const selection = useRunSelection(COMPARED_RUNS)
   const search = route.useSearch()
   const navigate = route.useNavigate()
 
   // Journal state lives in the URL — shareable and reload-safe.
   const query = search.q ?? ''
   const activeFilter: RunFilter = search.status ?? 'all'
-  const groupBy: GroupBy = search.group ?? 'date'
+  const groupBy: GroupBy = search.group ?? 'schedule'
 
   const setQuery = (value: string) => {
     setPage(1)
@@ -75,11 +85,21 @@ export function RunListPage() {
       }),
     })
   }
-  const setGroupBy = (group: GroupBy) => {
+  const setTriggerFilter = (trigger: TriggerFilter) => {
+    setPage(1)
     void navigate({
       search: (prev) => ({
         ...prev,
-        group: group === 'date' ? undefined : group,
+        trigger: trigger === 'all' ? undefined : trigger,
+      }),
+    })
+  }
+  const setGroupBy = (group: GroupBy) => {
+    setPage(1)
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        group: group === 'schedule' ? undefined : group,
       }),
     })
   }
@@ -95,6 +115,15 @@ export function RunListPage() {
   } = useJobStatusCounts()
   const windowCapped = serverTotal > totalRuns
   const { runs, toggleBookmark } = useForecastRuns(allRuns)
+  const { isPending: areSchedulesPending, isError: areSchedulesUnknown } =
+    useScheduleOfRun()
+  const triggerFilter: TriggerFilter = areSchedulesUnknown
+    ? 'all'
+    : (search.trigger ?? 'all')
+  const triggered = useMemo(
+    () => filterByTrigger(runs, triggerFilter),
+    [runs, triggerFilter],
+  )
 
   // App-TZ date — keeps the facet aligned with the row in any client TZ.
   const { serverTimeToLocal, timeZone } = useServerTime()
@@ -105,22 +134,21 @@ export function RunListPage() {
   )
 
   const noRunsYet = !isLoading && runs.length === 0
-  const filterCounts = useMemo(
-    () => ({
-      all: totalRuns,
-      submitted: statusCounts.submitted + statusCounts.preparing,
-      running: statusCounts.running + statusCounts.stopping,
-      completed: statusCounts.completed,
-      failed: statusCounts.failed,
-      stopped: statusCounts.stopped,
-    }),
-    [statusCounts, totalRuns],
-  )
+  const filterCounts = useMemo(() => countTabs(triggered), [triggered])
   const filtered = useMemo(
-    () => filterRuns(runs, activeFilter, parseQuery(query), displayDateFor),
-    [runs, activeFilter, query, displayDateFor],
+    () =>
+      filterRuns(triggered, activeFilter, parseQuery(query), displayDateFor),
+    [triggered, activeFilter, query, displayDateFor],
   )
-  const paged = pageSlice(filtered, page, PAGE_SIZE)
+  // A schedule counts as one row of the page.
+  const entries = useMemo(
+    () =>
+      foldSchedules(filtered, (run) =>
+        groupBy === 'schedule' ? run.scheduleId : null,
+      ),
+    [filtered, groupBy],
+  )
+  const paged = pageSlice(entries, page, PAGE_SIZE)
   const runsById = useMemo(
     () => new Map(runs.map((run) => [run.runId, run])),
     [runs],
@@ -153,15 +181,20 @@ export function RunListPage() {
             nativeButton={false}
             render={<Link to="/schedules" />}
           >
-            <CalendarClock />
-            {t('page.scheduledRuns')}
+            <Clock />
+            {t('page.schedules')}
           </Button>
         }
       />
 
       <ForecastRunList
-        runs={paged.items}
-        isLoading={isLoading}
+        runs={paged.items.flatMap((entry) => entry.runs)}
+        isLoading={
+          isLoading ||
+          ((groupBy === 'schedule' || triggerFilter !== 'all') &&
+            areSchedulesPending)
+        }
+        isFiltered={activeFilter !== 'all' || query.trim() !== ''}
         emptyText={noRunsYet ? t('empty.description') : t('empty.filtered')}
         emptyAction={
           noRunsYet ? (
@@ -180,6 +213,7 @@ export function RunListPage() {
               onClick={() => {
                 setQuery('')
                 setActiveFilter('all')
+                setTriggerFilter('all')
               }}
             >
               {t('empty.clearFilters')}
@@ -196,6 +230,7 @@ export function RunListPage() {
           <>
             <ForecastRunSearchHeader
               counts={filterCounts}
+              countDigits={String(totalRuns).length}
               query={query}
               onQueryChange={setQuery}
               activeFilter={activeFilter}
@@ -208,6 +243,13 @@ export function RunListPage() {
                 statusCounts.stopped > 0,
                 activeFilter,
               )}
+              extraFilter={
+                <TriggerFilterToggle
+                  value={triggerFilter}
+                  isDisabled={areSchedulesUnknown}
+                  onChange={setTriggerFilter}
+                />
+              }
               groupBy={groupBy}
               onGroupByChange={setGroupBy}
             />

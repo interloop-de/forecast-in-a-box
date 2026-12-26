@@ -13,39 +13,53 @@
  */
 
 import { useCallback } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import type { FableBuilderV1 } from '@/api/types/fable.types'
 import type { EnvironmentSpecification } from '@/api/types/job.types'
 import type {
   CreateScheduleResponse,
   ScheduleDefinitionResponse,
-  ScheduleListResponse,
-  ScheduleRunsResponse,
   ScheduleUpdate,
 } from '@/api/types/schedule.types'
 import { shareRunList } from '@/api/hooks/run-status-sharing'
 import {
   createSchedule,
   deleteSchedule,
+  getAllSchedules,
   getSchedule,
   getScheduleCurrentTime,
   getScheduleNextRun,
   getScheduleRuns,
-  getSchedules,
   updateSchedule,
 } from '@/api/endpoints/schedule'
 import { ApiClientError } from '@/api/client'
 import { QUERY_CONSTANTS } from '@/utils/constants'
 import { upsertFable } from '@/api/endpoints/fable'
 import { useAppTimeZone } from '@/lib/datetime'
-import { withOneoffTag } from '@/lib/system-tags'
+import { createLogger } from '@/lib/logger'
+import {
+  newChangeTag,
+  replacedScheduleId,
+  stripSystemTags,
+  withOneoffTag,
+  withReplacesTag,
+} from '@/lib/system-tags'
+import { diffWorkflows } from '@/lib/workflow-diff'
+import { fableRetrieveQueryOptions } from '@/api/hooks/useFable'
+import { parseUtc } from '@/features/executions/outputs/run-pairing'
+import { slotsAfter } from '@/features/schedules/utils/upcoming-slots'
+import { useOwnership } from '@/hooks/useOwnership'
+
+const log = createLogger('useSchedules')
 
 export const scheduleKeys = {
   all: ['schedules'] as const,
-  list: (page: number, pageSize: number, enabled?: boolean) =>
-    [...scheduleKeys.all, 'list', page, pageSize, enabled] as const,
-  detail: (experimentId: string) =>
-    [...scheduleKeys.all, 'detail', experimentId] as const,
+  list: () => [...scheduleKeys.all, 'list'] as const,
   runs: (
     experimentId: string,
     page: number,
@@ -65,47 +79,40 @@ export const scheduleKeys = {
   serverTime: [...['schedules'], 'serverTime'] as const,
 }
 
-export function useSchedules(
-  page: number = 1,
-  pageSize: number = 10,
-  enabled?: boolean,
-) {
-  return useQuery<ScheduleListResponse>({
-    queryKey: scheduleKeys.list(page, pageSize, enabled),
-    queryFn: () => getSchedules(page, pageSize, enabled),
+export function useSchedules() {
+  return useQuery({
+    queryKey: scheduleKeys.list(),
+    queryFn: getAllSchedules,
     refetchInterval: 30000,
   })
 }
 
-export function useSchedule(experimentId: string | undefined) {
-  return useQuery<ScheduleDefinitionResponse>({
-    queryKey: scheduleKeys.detail(experimentId ?? ''),
-    queryFn: () => getSchedule(experimentId!),
-    enabled: !!experimentId,
-  })
-}
-
-export function useScheduleRuns(
-  experimentId: string | undefined,
-  page: number = 1,
-  pageSize: number = 10,
+export function scheduleRunsQueryOptions(
+  experimentId: string,
+  page: number,
+  pageSize: number,
   status?: string,
 ) {
-  return useQuery<ScheduleRunsResponse>({
-    queryKey: scheduleKeys.runs(experimentId ?? '', page, pageSize, status),
-    queryFn: () => getScheduleRuns(experimentId!, page, pageSize, status),
-    enabled: !!experimentId,
+  return queryOptions({
+    queryKey: scheduleKeys.runs(experimentId, page, pageSize, status),
+    queryFn: () => getScheduleRuns(experimentId, page, pageSize, status),
     refetchInterval: 30000,
     structuralSharing: shareRunList,
   })
 }
 
-export function useScheduleNextRun(experimentId: string | undefined) {
-  return useQuery<string>({
-    queryKey: scheduleKeys.nextRun(experimentId ?? ''),
-    queryFn: () => getScheduleNextRun(experimentId!),
-    enabled: !!experimentId,
+export function scheduleNextRunQueryOptions(experimentId: string) {
+  return queryOptions<string | null>({
+    queryKey: scheduleKeys.nextRun(experimentId),
+    queryFn: () => getScheduleNextRun(experimentId),
     refetchInterval: 60000,
+  })
+}
+
+export function useScheduleNextRun(experimentId: string | undefined) {
+  return useQuery({
+    ...scheduleNextRunQueryOptions(experimentId ?? ''),
+    enabled: !!experimentId,
   })
 }
 
@@ -132,25 +139,21 @@ export function useUpdateSchedule() {
   })
 }
 
-export function useDeleteSchedule() {
+/** Deletes the schedules one after the other. */
+export function useDeleteSchedules() {
   const queryClient = useQueryClient()
 
-  return useMutation<unknown, Error, { experimentId: string; version: number }>(
-    {
-      mutationFn: ({ experimentId, version }) =>
-        deleteSchedule(experimentId, version),
-      retry: (failureCount, error) => {
-        if (error instanceof ApiClientError && error.status === 503) {
-          return failureCount < QUERY_CONSTANTS.RETRY.ON_503
-        }
-        return false
-      },
-      retryDelay: QUERY_CONSTANTS.RETRY_DELAY.ON_503,
-      onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: scheduleKeys.all })
-      },
+  return useMutation<void, Error, ReadonlyArray<ScheduleDefinitionResponse>>({
+    mutationFn: async (schedules) => {
+      for (const { experiment_id, experiment_version } of schedules) {
+        await retryWhileBusy(() =>
+          deleteSchedule(experiment_id, experiment_version),
+        )
+      }
     },
-  )
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: scheduleKeys.all }),
+  })
 }
 
 /**
@@ -261,4 +264,293 @@ export function useCreateSchedule() {
       queryClient.invalidateQueries({ queryKey: scheduleKeys.all })
     },
   })
+}
+
+interface ChangeScheduleParams {
+  schedule: ScheduleDefinitionResponse
+  name: string
+  description: string
+  tags: Array<string>
+  enabled: boolean
+  cronExpr: string
+  maxAcceptableDelayHours: number
+  /** Absent keeps the workflow that the schedule runs. */
+  workflow?: FableBuilderV1
+}
+
+interface ChangedSchedule {
+  experiment_id: string
+  blueprint_id: string
+  blueprint_version: number
+  isWorkflowChanged: boolean
+  /** The run right after the change could not be planned. */
+  isNextRunSkipped?: boolean
+}
+
+/** Time in which the old schedule is on its own while a new one takes over. */
+const HANDOVER_MS = 2 * 60_000
+/** Later than any change takes: disabling a schedule clears its next run. */
+const NEVER_MS = 365 * 86_400_000
+
+/** A change of a schedule that was not made, or not completely. */
+export class ScheduleChangeError extends Error {
+  constructor(
+    /** `outdated`: changed by someone else. `unfinished`: old and new schedule both exist. */
+    public readonly reason: 'outdated' | 'unfinished' | 'notOwner',
+    cause?: unknown,
+  ) {
+    super(`Schedule change is ${reason}`, { cause })
+    this.name = 'ScheduleChangeError'
+  }
+}
+
+/**
+ * Changes a schedule. The backend can change neither its workflow nor its name
+ * in place: a new schedule takes over then, and the old one is disabled.
+ */
+export function useChangeSchedule() {
+  const queryClient = useQueryClient()
+  const { ownershipOf } = useOwnership()
+
+  return useMutation<ChangedSchedule, Error, ChangeScheduleParams>({
+    mutationFn: async ({
+      schedule,
+      name,
+      description,
+      tags,
+      enabled,
+      cronExpr,
+      maxAcceptableDelayHours,
+      workflow: builder,
+    }) => {
+      const old = await getSchedule(schedule.experiment_id)
+      if (old.experiment_version !== schedule.experiment_version) {
+        throw new ScheduleChangeError('outdated')
+      }
+      // Deleted: the new workflow counts as a change.
+      const running =
+        builder &&
+        (await queryClient
+          .query(
+            fableRetrieveQueryOptions(old.blueprint_id, old.blueprint_version),
+          )
+          .catch((error: unknown) => {
+            if (hasStatus(error, 404)) return null
+            throw error
+          }))
+      const isWorkflowChanged =
+        builder !== undefined &&
+        (!running || diffWorkflows(running.builder, builder).length > 0)
+      const isRenamed =
+        name !== (schedule.display_name ?? '').trim() ||
+        description !== (schedule.display_description ?? '').trim() ||
+        tags.join('\n') !== stripSystemTags(schedule.tags).join('\n')
+
+      if (!isWorkflowChanged && !isRenamed) {
+        // A frequency or switch that is sent plans the next run anew.
+        const update: ScheduleUpdate = {
+          ...(enabled !== old.enabled && { enabled }),
+          ...(cronExpr !== old.cron_expr && { cron_expr: cronExpr }),
+          ...(maxAcceptableDelayHours !== old.max_acceptable_delay_hours && {
+            max_acceptable_delay_hours: maxAcceptableDelayHours,
+          }),
+        }
+        if (Object.keys(update).length > 0) await updateVersion(old, update)
+        return { ...old, isWorkflowChanged }
+      }
+      // The new schedule belongs to whoever creates it.
+      if (ownershipOf(old.created_by) !== 'own') {
+        throw new ScheduleChangeError('notOwner')
+      }
+
+      const { blueprint_id, version } =
+        builder && isWorkflowChanged
+          ? await upsertFable({
+              builder,
+              display_name: name,
+              display_description: description,
+              tags: withOneoffTag(tags),
+              parent_id: old.blueprint_id,
+            })
+          : { blueprint_id: old.blueprint_id, version: old.blueprint_version }
+
+      const changeTag = newChangeTag()
+      const now = parseUtc(await getScheduleCurrentTime())
+      const firstRun = enabled
+        ? slotsAfter(cronExpr, now + HANDOVER_MS, 1).at(0)
+        : now + NEVER_MS
+      let createError: unknown
+      const created = await createSchedule({
+        blueprint_id,
+        blueprint_version: version,
+        cron_expr: cronExpr,
+        max_acceptable_delay_hours: maxAcceptableDelayHours,
+        display_name: name,
+        display_description: description,
+        tags: [...withReplacesTag(tags, old.experiment_id), changeTag],
+        // It starts enabled: no run may start before the old one is off.
+        first_run_override:
+          firstRun === undefined ? undefined : new Date(firstRun).toISOString(),
+      }).catch((error: unknown) => {
+        createError = error
+        return findCreated(changeTag, error)
+      })
+      const successor = {
+        experiment_id: created.experiment_id,
+        // Only this version may be deleted: a later one is someone's change.
+        experiment_version: 1,
+      }
+      try {
+        if (!enabled) {
+          await updateVersion(successor, { enabled: false })
+          successor.experiment_version += 1
+        } else if (
+          createError !== undefined &&
+          (await getScheduleNextRun(successor.experiment_id)) === null
+        ) {
+          // Saved, but without a run to come.
+          throw createError
+        }
+        // The old one goes last: until then, all can be undone.
+        await retire(old, changeTag)
+      } catch (error) {
+        // Unknown whether the old one still runs: the new one has to stay.
+        if (isUnfinished(error)) throw error
+        try {
+          await retryWhileBusy(() =>
+            deleteSchedule(
+              successor.experiment_id,
+              successor.experiment_version,
+            ),
+          )
+        } catch {
+          throw new ScheduleChangeError('unfinished', error)
+        }
+        throw error
+      }
+      // The old one is off: what fails from here on is told, not undone.
+      const heldBack = enabled ? slotsAfter(cronExpr, now, 1).at(0) : undefined
+      const isNextRunSkipped =
+        heldBack !== undefined &&
+        heldBack !== firstRun &&
+        !(await planHeldBackRun(successor, heldBack))
+      return {
+        ...created,
+        blueprint_id,
+        blueprint_version: version,
+        isWorkflowChanged,
+        isNextRunSkipped,
+      }
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: scheduleKeys.all }),
+  })
+}
+
+type ScheduleVersion = Pick<
+  ScheduleDefinitionResponse,
+  'experiment_id' | 'experiment_version'
+>
+
+function hasStatus(error: unknown, status: number): boolean {
+  return error instanceof ApiClientError && error.status === status
+}
+
+function isUnfinished(error: unknown): boolean {
+  return error instanceof ScheduleChangeError && error.reason === 'unfinished'
+}
+
+/** Changes exactly this version; `outdated` when there is a newer one. */
+async function updateVersion(
+  { experiment_id, experiment_version }: ScheduleVersion,
+  update: ScheduleUpdate,
+): Promise<void> {
+  try {
+    await retryWhileBusy(() =>
+      updateSchedule(experiment_id, experiment_version, update),
+    )
+  } catch (error) {
+    throw hasStatus(error, 409)
+      ? new ScheduleChangeError('outdated', error)
+      : error
+  }
+}
+
+/** Finds the schedule of a change when it may exist although the request failed. */
+async function findCreated(
+  changeTag: string,
+  error: unknown,
+): Promise<CreateScheduleResponse> {
+  const isRefused =
+    error instanceof ApiClientError &&
+    error.status !== undefined &&
+    error.status < 500
+  if (isRefused) throw error
+  const schedules = await getAllSchedules().catch(() => {
+    throw new ScheduleChangeError('unfinished', error)
+  })
+  const created = schedules.find(({ tags }) => tags?.includes(changeTag))
+  if (!created) throw error
+  return { experiment_id: created.experiment_id }
+}
+
+/** Disables a replaced schedule, also one that is off: only one change of a version gets through. */
+async function retire(old: ScheduleVersion, changeTag: string): Promise<void> {
+  try {
+    await updateVersion(old, { enabled: false })
+  } catch (error) {
+    if (error instanceof ScheduleChangeError) throw error
+    // The answer can be lost although the change was made.
+    const [now, schedules] = await Promise.all([
+      getSchedule(old.experiment_id),
+      getAllSchedules(),
+    ]).catch(() => {
+      throw new ScheduleChangeError('unfinished', error)
+    })
+    const isRetired =
+      !now.enabled && now.experiment_version === old.experiment_version + 1
+    if (!isRetired) throw error
+    // It could be off because of another change that replaced it too.
+    const hasRival = schedules.some(
+      ({ tags }) =>
+        replacedScheduleId(tags) === old.experiment_id &&
+        !tags?.includes(changeTag),
+    )
+    if (hasRival) throw new ScheduleChangeError('unfinished', error)
+  }
+}
+
+/** Plans the runs from now on; false when the one held back may be left out. */
+async function planHeldBackRun(
+  successor: ScheduleVersion,
+  heldBack: number,
+): Promise<boolean> {
+  try {
+    await updateVersion(successor, { enabled: true })
+    return true
+  } catch (error) {
+    log.error('Held back run could not be planned', { ...successor, error })
+    // The answer can be lost although the run was planned.
+    const nextRun = await getScheduleNextRun(successor.experiment_id).catch(
+      () => null,
+    )
+    return nextRun !== null && parseUtc(nextRun) <= heldBack
+  }
+}
+
+/** The scheduler answers 503 while it holds its lock. */
+async function retryWhileBusy<TResult>(
+  request: () => Promise<TResult>,
+  retries: number = QUERY_CONSTANTS.RETRY.ON_503,
+): Promise<TResult> {
+  try {
+    return await request()
+  } catch (error) {
+    const isBusy = error instanceof ApiClientError && error.status === 503
+    if (!isBusy || retries === 0) throw error
+    await new Promise((resolve) =>
+      setTimeout(resolve, QUERY_CONSTANTS.RETRY_DELAY.ON_503),
+    )
+    return retryWhileBusy(request, retries - 1)
+  }
 }

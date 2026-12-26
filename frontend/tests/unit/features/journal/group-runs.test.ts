@@ -8,11 +8,14 @@
  * does it submit to any jurisdiction.
  */
 
-/** group-runs Unit Tests — date/status/tag grouping of the journal list. */
+/** group-runs Unit Tests — date and tag grouping, and folding by schedule. */
 
 import { describe, expect, it } from 'vitest'
 import type { ForecastRunViewModel } from '@/features/journal/types'
-import { groupRuns } from '@/features/journal/grouping/group-runs'
+import {
+  foldSchedules,
+  groupRuns,
+} from '@/features/journal/grouping/group-runs'
 
 function run(overrides: Partial<ForecastRunViewModel>): ForecastRunViewModel {
   return {
@@ -30,10 +33,14 @@ function run(overrides: Partial<ForecastRunViewModel>): ForecastRunViewModel {
     outputKinds: [],
     tags: [],
     blueprintId: 'bp',
+    blueprintVersion: 1,
     fromPreset: false,
     scheduleName: null,
     scheduleId: null,
+    scheduleCron: null,
+    trigger: null,
     hasComparableOutput: null,
+    hasPlotOutput: null,
     isBookmarked: false,
     ...overrides,
   }
@@ -66,24 +73,6 @@ describe('groupRuns', () => {
     expect(sizeById.__untagged__).toBe(1)
   })
 
-  it('schedule → groups by schedule, unscheduled bucket last', () => {
-    const groups = groupRuns(
-      [
-        run({ runId: 'a', scheduleName: 'Nightly' }),
-        run({ runId: 'b', scheduleName: null }),
-        run({ runId: 'c', scheduleName: 'Daily' }),
-        run({ runId: 'd', scheduleName: 'Nightly' }),
-      ],
-      'schedule',
-    )
-    expect(groups.map((g) => g.id)).toEqual([
-      'Daily',
-      'Nightly',
-      '__unscheduled__',
-    ])
-    expect(groups.find((g) => g.id === 'Nightly')?.runs).toHaveLength(2)
-  })
-
   it('date → buckets runs by age, in fixed order', () => {
     const now = new Date('2026-05-16T12:00:00')
     const groups = groupRuns(
@@ -96,5 +85,40 @@ describe('groupRuns', () => {
       now,
     )
     expect(groups.map((g) => g.id)).toEqual(['today', 'yesterday', 'older'])
+  })
+})
+
+describe('foldSchedules', () => {
+  const fold = (runs: Array<ForecastRunViewModel>) =>
+    foldSchedules(runs, (r) => r.scheduleId).map((entry) => [
+      entry.scheduleId,
+      entry.runs.map((r) => r.runId),
+    ])
+
+  it('puts a schedule at the place of its newest run', () => {
+    expect(
+      fold([
+        run({ runId: 'a' }),
+        run({ runId: 'b', scheduleId: 's1' }),
+        run({ runId: 'c' }),
+        run({ runId: 'd', scheduleId: 's1' }),
+      ]),
+    ).toEqual([
+      [null, ['a']],
+      ['s1', ['b', 'd']],
+      [null, ['c']],
+    ])
+  })
+
+  it('keeps schedules of the same name apart', () => {
+    expect(
+      fold([
+        run({ runId: 'a', scheduleId: 's1', scheduleName: 'Daily' }),
+        run({ runId: 'b', scheduleId: 's2', scheduleName: 'Daily' }),
+      ]),
+    ).toEqual([
+      ['s1', ['a']],
+      ['s2', ['b']],
+    ])
   })
 })

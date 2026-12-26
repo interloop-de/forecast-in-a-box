@@ -13,7 +13,10 @@ import { Handle, Position } from '@xyflow/react'
 import { Check, CheckCircle2, Copy, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { NodeProps } from '@xyflow/react'
-import type { BlockKind } from '@/api/types/fable.types'
+import type {
+  BlockConfigurationOption,
+  BlockKind,
+} from '@/api/types/fable.types'
 import type { FableNodeData } from '@/features/fable-builder/utils/fable-to-graph'
 import type { ValueLabel } from '@/features/fable-builder/hooks/useConfigValueLabels'
 import { BLOCK_KIND_METADATA, getBlockKindIcon } from '@/api/types/fable.types'
@@ -29,6 +32,7 @@ import {
   useIsBlockHovered,
   useIsBlockSelected,
 } from '@/features/executions/stores/executionHoverStore'
+import { SCHEDULE_HANDLE_ID } from '@/features/schedules/utils/schedule-node'
 import { CompareSideBadge } from '@/features/executions/components/CompareSideBadge'
 import {
   Tooltip,
@@ -102,7 +106,7 @@ const NODE_TYPE_TO_KIND: Record<string, BlockKind> = {
 
 /** Y-offset of the node header centre. Keeping handles pinned here lets
  * smoothstep edges collapse to straight lines regardless of body height. */
-const HANDLE_Y_PX = 32
+export const HANDLE_Y_PX = 32
 /** Vertical spacing between adjacent handles on a multi-input target. */
 const MULTI_HANDLE_GAP_PX = 12
 
@@ -135,7 +139,9 @@ export const RunNode = memo(function ({ data, type }: NodeProps) {
   const configEntries = Object.entries(
     nodeData.instance.configuration_values,
   ).filter(([, v]) => v !== '')
-  const configOptions = nodeData.factory.configuration_options
+  // A saved workflow can hold options its block no longer has.
+  const configOptions: Partial<Record<string, BlockConfigurationOption>> =
+    nodeData.factory.configuration_options
   // Show what the run used; the template stays reachable on hover.
   // A null as-run value has nothing to show over the template.
   const displayValues = Object.fromEntries(
@@ -146,7 +152,7 @@ export const RunNode = memo(function ({ data, type }: NodeProps) {
     Object.fromEntries(
       configEntries.map(([key]) => [
         key,
-        valueTypes?.[key] ?? configOptions[key].value_type,
+        valueTypes?.[key] ?? configOptions[key]?.value_type,
       ]),
     ),
   )
@@ -183,6 +189,16 @@ export const RunNode = memo(function ({ data, type }: NodeProps) {
           />
         )
       })}
+
+      {/* Always there: React Flow measures handles once. */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id={SCHEDULE_HANDLE_ID}
+        isConnectable={false}
+        className="pointer-events-none opacity-0!"
+        style={{ top: `${HANDLE_Y_PX}px`, transform: 'translateY(-50%)' }}
+      />
 
       {/* Sinks have no downstream — hide the source handle for them. */}
       {kind !== 'sink' && (
@@ -262,7 +278,7 @@ export const RunNode = memo(function ({ data, type }: NodeProps) {
                   className="flex items-baseline justify-between gap-1 py-px"
                 >
                   <span className="shrink-0 text-sm text-muted-foreground">
-                    {configOptions[key].title}
+                    {configOptions[key]?.title || key}
                   </span>
                   {needsHover ? (
                     <Tooltip>

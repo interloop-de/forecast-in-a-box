@@ -10,7 +10,6 @@
 
 import { useTranslation } from 'react-i18next'
 import type { GroupBy } from '@/features/journal/grouping/group-runs'
-import { GROUP_BY_OPTIONS } from '@/features/journal/grouping/group-runs'
 import {
   Select,
   SelectContent,
@@ -22,9 +21,11 @@ import {
 /** "Group by" dropdown for the forecast journal. */
 export function GroupBySelect({
   value,
+  options,
   onChange,
 }: {
   value: GroupBy
+  options: ReadonlyArray<GroupBy>
   onChange: (groupBy: GroupBy) => void
 }) {
   const { t } = useTranslation('journal')
@@ -35,10 +36,10 @@ export function GroupBySelect({
       </span>
       <Select value={value} onValueChange={(next) => onChange(next as GroupBy)}>
         <SelectTrigger className="h-8 w-28 text-sm">
-          <SelectValue />
+          <SelectValue>{t(groupByLabelKey(value))}</SelectValue>
         </SelectTrigger>
         <SelectContent>
-          {GROUP_BY_OPTIONS.map((option) => (
+          {options.map((option) => (
             <SelectItem key={option} value={option}>
               {t(groupByLabelKey(option))}
             </SelectItem>

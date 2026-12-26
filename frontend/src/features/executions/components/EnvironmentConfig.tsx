@@ -97,7 +97,7 @@ export function EnvironmentConfig({
   return (
     <Collapsible defaultOpen={false}>
       <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted">
-        <ChevronDown className="h-4 w-4 transition-transform [[data-panel-closed]_&]:-rotate-90 [[data-panel-open]_&]:rotate-0" />
+        <ChevronDown className="h-4 w-4 -rotate-90 transition-transform [[data-panel-open]_&]:rotate-0" />
         {t('submit.advancedTitle')}
       </CollapsibleTrigger>
 

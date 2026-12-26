@@ -9,13 +9,20 @@
  */
 
 /**
- * Remount identity for the builder route: another blueprint or a template-vs-
- * edit flip is a new session. `state` must stay out (rewritten on every edit);
+ * Remount identity for the builder route: another blueprint, version or
+ * schedule, or a template-vs-edit flip is a new session. `state` must stay out (rewritten on every edit);
  * `fresh` resets in place.
  */
 export function builderSessionKey(search: {
   fableId?: string
+  version?: number
+  schedule?: string
   template?: boolean
 }): string {
-  return `${search.fableId ?? ''}${search.template ? '+template' : ''}`
+  return [
+    search.fableId,
+    search.version,
+    search.schedule,
+    search.template && 'template',
+  ].join('+')
 }

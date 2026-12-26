@@ -8,149 +8,89 @@
  * does it submit to any jurisdiction.
  */
 
-/**
- * ScheduleListItem Component
- *
- * A single schedule row in the schedules list.
- */
+/** One schedule in the list: frequency, its last runs, and what can be done with it. */
 
 import { useState } from 'react'
-import { formatDistanceToNow } from 'date-fns'
-import { Clock, Eye, Pencil } from 'lucide-react'
+import {
+  Eye,
+  FlaskConical,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  Workflow,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Link } from '@tanstack/react-router'
-import type { ScheduleDefinitionResponse } from '@/api/types/schedule.types'
+import { Link, useNavigate } from '@tanstack/react-router'
 import type { FacetToken } from '@/features/journal/facets/facet-types'
-import { showToast } from '@/lib/toast'
-import {
-  useScheduleNextRun,
-  useServerTime,
-  useUpdateSchedule,
-} from '@/api/hooks/useSchedules'
-import {
-  cronToHumanReadable,
-  formatLocalDateTime,
-} from '@/features/schedules/utils/cron'
-import { EditScheduleDialog } from '@/features/schedules/components/EditScheduleDialog'
-import { JournalChip } from '@/features/journal/components/JournalChip'
-import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
+import type { ScheduleGroup } from '@/features/schedules/utils/schedule-groups'
 import { P } from '@/components/base/typography'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { JournalChip } from '@/features/journal/components/JournalChip'
+import { ConfirmDeleteScheduleDialog } from '@/features/schedules/components/ConfirmDeleteScheduleDialog'
+import { EditScheduleDialog } from '@/features/schedules/components/EditScheduleDialog'
+import { EnabledSwitch } from '@/features/schedules/components/EnabledSwitch'
+import { LAST_RUNS, LastRuns } from '@/features/schedules/components/LastRuns'
+import { ScheduleCadence } from '@/features/schedules/components/ScheduleCadence'
+import { TriggerSign } from '@/features/schedules/components/TriggerSign'
+import { triggerOfSchedule } from '@/features/schedules/utils/trigger'
+import { useGroupRuns } from '@/features/schedules/hooks/useScheduleGroups'
+import {
+  scheduleName,
+  workflowSearch,
+} from '@/features/schedules/utils/schedule-groups'
+import { stripSystemTags } from '@/lib/system-tags'
 import { cn } from '@/lib/utils'
 
 interface ScheduleListItemProps {
-  scheduleId: string
-  schedule: ScheduleDefinitionResponse
+  group: ScheduleGroup
   /** Clicking a tag chip adds it to the schedules search. */
   onAddFacet: (token: FacetToken) => void
 }
 
-export function ScheduleListItem({
-  scheduleId,
-  schedule,
-  onAddFacet,
-}: ScheduleListItemProps) {
+export function ScheduleListItem({ group, onAddFacet }: ScheduleListItemProps) {
   const { t } = useTranslation('schedules')
-  const updateSchedule = useUpdateSchedule()
-  const { serverTimeToLocal, timeZone } = useServerTime()
+  const navigate = useNavigate()
   const [editOpen, setEditOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const { data: nextRunRaw } = useScheduleNextRun(
-    schedule.enabled ? scheduleId : undefined,
-  )
-  const nextRun = nextRunRaw
-    ? serverTimeToLocal(nextRunRaw, { roundMinute: true })
-    : null
-
-  const displayName =
-    schedule.display_name ||
-    `${t('detail.untitledSchedule')} ${scheduleId.slice(0, 8)}`
-
-  const cronDescription = schedule.cron_expr
-    ? cronToHumanReadable(schedule.cron_expr, timeZone)
-    : null
-
-  async function handleToggleEnabled(newEnabled: boolean) {
-    try {
-      await updateSchedule.mutateAsync({
-        experimentId: scheduleId,
-        version: schedule.experiment_version,
-        update: { enabled: newEnabled },
-      })
-      showToast.success(
-        newEnabled ? t('actions.enableSuccess') : t('actions.disableSuccess'),
-      )
-    } catch {
-      // Error handled by mutation
-    }
-  }
+  const schedule = group.current
+  const scheduleId = schedule.experiment_id
+  const name = scheduleName(schedule)
+  const history = useGroupRuns(group, LAST_RUNS)
+  const muted = !schedule.enabled && 'text-muted-foreground'
 
   return (
-    <div
-      className={cn(
-        'group/row p-6 transition-colors hover:bg-muted/50',
-        !schedule.enabled && 'opacity-60',
-      )}
-    >
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-        <div className="mt-1 shrink-0 sm:mt-0">
-          <Clock
-            className={cn(
-              'h-5 w-5',
-              schedule.enabled ? 'text-emerald-500' : 'text-muted-foreground',
-            )}
-          />
-        </div>
-
-        <div className="grow">
-          <div className="mb-1 flex items-center gap-2">
+    <div className="p-6 transition-colors hover:bg-muted/50">
+      <div className="flex flex-col items-start gap-4 lg:flex-row lg:items-center">
+        <div className="min-w-0 grow basis-0 max-lg:w-full">
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+            <TriggerSign trigger={triggerOfSchedule(schedule)} />
             <Link
               to="/schedules/$scheduleId"
               params={{ scheduleId }}
-              className={cn(
-                'text-sm font-medium hover:underline',
-                !schedule.enabled && 'text-muted-foreground',
-              )}
+              className={cn('truncate hover:underline', muted)}
             >
-              {displayName}
+              {name}
             </Link>
-            {/* Reveal on row hover; always shown where hover is unavailable. */}
-            <button
-              type="button"
-              onClick={() => setEditOpen(true)}
-              aria-label={t('actions.editSchedule')}
-              className="shrink-0 text-muted-foreground opacity-0 transition-[color,opacity] group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:text-primary [@media(hover:none)]:opacity-100"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
           </div>
           {schedule.display_description && (
-            <P className="mb-1 line-clamp-1 text-muted-foreground">
+            <P className="line-clamp-1 text-muted-foreground">
               {schedule.display_description}
             </P>
           )}
           {/* The cadence is what tells schedules apart, so it reads as body text. */}
-          <div
-            className={cn(
-              'mb-2 text-sm',
-              schedule.enabled ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          >
-            {cronDescription}
-            {nextRun && (
-              <span
-                className="text-muted-foreground"
-                title={formatLocalDateTime(nextRun, timeZone)}
-              >
-                {' · '}
-                {t('list.nextRun', {
-                  when: formatDistanceToNow(nextRun, { addSuffix: true }),
-                })}
-              </span>
-            )}
+          <div className={cn('mt-1 text-sm', muted)}>
+            <ScheduleCadence schedule={schedule} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {schedule.tags?.map((tag) => (
+          <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
+            {stripSystemTags(schedule.tags).map((tag) => (
               <JournalChip
                 key={tag}
                 label={tag}
@@ -161,7 +101,9 @@ export function ScheduleListItem({
           </div>
         </div>
 
-        <div className="mt-2 flex w-full items-center justify-between gap-6 sm:mt-0 sm:w-auto sm:justify-end">
+        <LastRuns history={history} />
+
+        <div className="flex shrink-0 items-center gap-4">
           <Button
             variant="outline"
             size="sm"
@@ -174,25 +116,71 @@ export function ScheduleListItem({
             <Eye className="h-4 w-4" />
             {t('actions.viewRuns')}
           </Button>
-
-          {/* Enable/disable toggle */}
-          <Switch
-            checked={schedule.enabled}
-            onCheckedChange={(checked) => handleToggleEnabled(checked)}
-            disabled={updateSchedule.isPending}
-            aria-label={
-              schedule.enabled ? t('actions.disable') : t('actions.enable')
-            }
-          />
+          <EnabledSwitch schedule={schedule} />
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('actions.more', { name })}
+                />
+              }
+            >
+              <MoreVertical className="h-4 w-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-fit">
+              <DropdownMenuItem
+                onClick={() =>
+                  void navigate({
+                    to: '/configure',
+                    search: workflowSearch(schedule),
+                  })
+                }
+              >
+                <Workflow className="h-4 w-4" />
+                {t('actions.editWorkflow')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() =>
+                  void navigate({
+                    to: '/configure',
+                    search: {
+                      ...workflowSearch(schedule),
+                      schedule: undefined,
+                    },
+                  })
+                }
+              >
+                <FlaskConical className="h-4 w-4" />
+                {t('variation.try')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setEditOpen(true)}>
+                <Pencil className="h-4 w-4" />
+                {t('actions.editSettings')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 className="h-4 w-4" />
+                {t('actions.delete')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
       <EditScheduleDialog
-        experimentId={scheduleId}
-        version={schedule.experiment_version}
-        cronExpr={schedule.cron_expr}
-        maxDelayHours={schedule.max_acceptable_delay_hours}
+        schedule={schedule}
         open={editOpen}
         onOpenChange={setEditOpen}
+      />
+      <ConfirmDeleteScheduleDialog
+        group={group}
+        name={name}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
       />
     </div>
   )

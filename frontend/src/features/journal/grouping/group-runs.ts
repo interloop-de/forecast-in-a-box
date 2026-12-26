@@ -8,7 +8,7 @@
  * does it submit to any jurisdiction.
  */
 
-/** Group the journal run list by date, schedule, or tag. */
+/** Group the journal run list by date or tag, and fold the runs of a schedule. */
 
 import { differenceInCalendarDays } from 'date-fns'
 import type { ForecastRunViewModel } from '@/features/journal/types'
@@ -17,20 +17,47 @@ import { groupByKey } from '@/lib/group-by'
 export type GroupBy = 'none' | 'date' | 'schedule' | 'tag'
 
 export const GROUP_BY_OPTIONS: ReadonlyArray<GroupBy> = [
-  'none',
-  'date',
   'schedule',
+  'date',
   'tag',
+  'none',
 ]
 
-/** Group id for runs with no user tags / not from a schedule. */
+/** Group id for runs with no user tags. */
 export const UNTAGGED_GROUP = '__untagged__'
-export const UNSCHEDULED_GROUP = '__unscheduled__'
 
 /** A group of runs; `id` keys the group and resolves its display label. */
 export interface RunGroup {
   id: string
   runs: Array<ForecastRunViewModel>
+}
+
+/** One entry of the folded list: a schedule with its runs, or a single run. */
+export interface RunEntry<TRun> {
+  /** Null for a run that no known schedule started. */
+  scheduleId: string | null
+  runs: Array<TRun>
+}
+
+/** Folds the runs of a schedule into one entry, at the place of its first run. */
+export function foldSchedules<TRun>(
+  runs: ReadonlyArray<TRun>,
+  scheduleIdOf: (run: TRun) => string | null,
+): Array<RunEntry<TRun>> {
+  const entries: Array<RunEntry<TRun>> = []
+  const bySchedule = new Map<string, RunEntry<TRun>>()
+  for (const run of runs) {
+    const scheduleId = scheduleIdOf(run)
+    const known = scheduleId === null ? undefined : bySchedule.get(scheduleId)
+    if (known) {
+      known.runs.push(run)
+      continue
+    }
+    const entry = { scheduleId, runs: [run] }
+    entries.push(entry)
+    if (scheduleId !== null) bySchedule.set(scheduleId, entry)
+  }
+  return entries
 }
 
 /** Stable display order for date buckets. */
@@ -53,7 +80,7 @@ function dateBucket(
  * TZ-offset skew; the `new Date` default is fine for tests. */
 export function groupRuns(
   runs: ReadonlyArray<ForecastRunViewModel>,
-  groupBy: GroupBy,
+  groupBy: Exclude<GroupBy, 'schedule'>,
   now: Date = new Date(),
   parseCreatedAt: (naive: string) => Date = (s) => new Date(s),
 ): Array<RunGroup> {
@@ -73,21 +100,6 @@ export function groupRuns(
       }
     }
     return [...byTag.entries()].map(([id, grouped]) => ({ id, runs: grouped }))
-  }
-
-  if (groupBy === 'schedule') {
-    const bySchedule = groupByKey(
-      runs,
-      (run) => run.scheduleName ?? UNSCHEDULED_GROUP,
-    )
-    return bySchedule
-      .map(([id, grouped]) => ({ id, runs: grouped }))
-      .sort((a, b) => {
-        // Unscheduled runs last; named schedules alphabetically.
-        if (a.id === UNSCHEDULED_GROUP) return 1
-        if (b.id === UNSCHEDULED_GROUP) return -1
-        return a.id.localeCompare(b.id)
-      })
   }
 
   // date

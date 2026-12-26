@@ -12,9 +12,10 @@ import { useRef, useState } from 'react'
 import {
   ArrowLeft,
   BrushCleaning,
-  CalendarClock,
+  CalendarPlus,
   Check,
   ChevronDown,
+  Clock,
   Download,
   FileText,
   HelpCircle,
@@ -29,10 +30,16 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { ValidationStatusBadge } from './shared/ValidationStatus'
 import { DraftStatus } from './DraftStatus'
+import { ScheduleContextLine } from './ScheduleContextLine'
 import { GraphOptionsDropdown } from './graph-mode/GraphOptionsDropdown'
 import { SaveConfigPopover } from './SaveConfigPopover'
 import { ConfigureHelpDialog } from './ConfigureHelpDialog'
+import type { LucideIcon } from 'lucide-react'
 import type { BlockFactoryCatalogue } from '@/api/types/fable.types'
+import type { ScheduleGroup } from '@/features/schedules/utils/schedule-groups'
+import { useSavesInPlace } from '@/features/fable-builder/hooks/useSavesInPlace'
+import { useWorkflowSchedules } from '@/features/schedules/hooks/useWorkflowSchedules'
+import { scheduleName } from '@/features/schedules/utils/schedule-groups'
 import { getBlocksByKind } from '@/api/types/fable.types'
 import { useFableBuilderStore } from '@/features/fable-builder/stores/fableBuilderStore'
 import { useFableRetrieve } from '@/api/hooks/useFable'
@@ -84,10 +91,17 @@ export function FableBuilderHeader({
   const step = useFableBuilderStore((s) => s.step)
   const fableName = useFableBuilderStore((s) => s.fableName)
   // Fall back to a translated placeholder when the config is still unnamed.
-  const displayName = fableName || t('page.untitledConfiguration')
+  const scheduleId = useFableBuilderStore((s) => s.scheduleId)
   const fable = useFableBuilderStore((s) => s.fable)
   const validationState = useFableBuilderStore((s) => s.validationState)
   const storeFableId = useFableBuilderStore((s) => s.fableId)
+  const { editing, variationOf, related, isKnown } = useWorkflowSchedules(
+    storeFableId,
+    scheduleId,
+  )
+  const displayName = editing
+    ? scheduleName(editing.current)
+    : fableName || t('page.untitledConfiguration')
 
   const setStep = useFableBuilderStore((s) => s.setStep)
   const loadWorkflowFile = useLoadWorkflowFile()
@@ -103,12 +117,22 @@ export function FableBuilderHeader({
 
   const isValid = validationState?.isValid ?? false
   const hasBlocks = Object.keys(fable.blocks).length > 0
-  const isExistingConfig = !!(fableId || storeFableId)
+  const savesInPlace = useSavesInPlace(storeFableId ?? fableId)
   const { data: blueprint } = useFableRetrieve(fableId ?? storeFableId)
   const tags = stripSystemTags(blueprint?.tags)
   const hiddenTagCount = Math.max(0, tags.length - VISIBLE_TAG_COUNT)
   const hasSinkBlock = getBlocksByKind(fable, catalogue, 'sink').length > 0
   const canReview = isValid && hasSinkBlock
+
+  const scheduleLabel =
+    editing || related.length > 0
+      ? t('schedule.createNew')
+      : t('header.runOnSchedule')
+
+  const scheduleHint =
+    editing || related.length > 0
+      ? t('schedule.createNewHint')
+      : t('header.runOnScheduleHint')
 
   const reviewTooltip = !hasBlocks
     ? t('header.reviewTooltipNoBlocks')
@@ -135,6 +159,10 @@ export function FableBuilderHeader({
 
   function handleSchedule(): void {
     setSubmitDialogOpen(true, 'schedule')
+  }
+
+  function handleUpdateSchedule(group: ScheduleGroup): void {
+    setSubmitDialogOpen(true, 'update', group.current.experiment_id)
   }
 
   function handleBackToEdit(): void {
@@ -202,6 +230,13 @@ export function FableBuilderHeader({
                     failure={validationFailure}
                   />
                 )}
+                <ScheduleContextLine
+                  fableId={storeFableId}
+                  isVariation={variationOf !== undefined}
+                  editing={editing}
+                  related={related}
+                  isSingle={hasBlocks && isKnown}
+                />
                 <DraftStatus className="hidden sm:inline-flex" />
                 {tags.length > 0 && (
                   <span className="hidden min-w-0 items-center gap-1 sm:flex">
@@ -337,16 +372,28 @@ export function FableBuilderHeader({
                   <Tooltip>
                     <TooltipTrigger render={<span className="inline-flex" />}>
                       <ButtonGroup>
-                        <Button
-                          size="sm"
-                          onClick={handleRunOnce}
-                          disabled={!canReview}
-                          className="gap-2"
-                          {...tourAttr(TOUR.configure.runOnce)}
-                        >
-                          <Play className="h-4 w-4" />
-                          {t('header.runOnce')}
-                        </Button>
+                        {editing ? (
+                          <Button
+                            size="sm"
+                            onClick={() => handleUpdateSchedule(editing)}
+                            disabled={!canReview}
+                            className="gap-2"
+                          >
+                            <Clock className="h-4 w-4" />
+                            {t('schedule.apply')}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={handleRunOnce}
+                            disabled={!canReview}
+                            className="gap-2"
+                            {...tourAttr(TOUR.configure.runOnce)}
+                          >
+                            <Play className="h-4 w-4" />
+                            {t('header.runOnce')}
+                          </Button>
+                        )}
                         <DropdownMenu>
                           <DropdownMenuTrigger
                             render={
@@ -360,19 +407,31 @@ export function FableBuilderHeader({
                           >
                             <ChevronDown className="h-4 w-4" />
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="min-w-44">
-                            <DropdownMenuItem onClick={handleReview}>
-                              <Check className="mr-2 h-4 w-4 shrink-0" />
-                              <span className="whitespace-nowrap">
-                                {t('header.reviewSubmit')}
-                              </span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={handleSchedule}>
-                              <CalendarClock className="mr-2 h-4 w-4 shrink-0" />
-                              <span className="whitespace-nowrap">
-                                {t('header.runOnSchedule')}
-                              </span>
-                            </DropdownMenuItem>
+                          <DropdownMenuContent align="end" className="w-80">
+                            {editing && (
+                              <SubmitMenuItem
+                                icon={Play}
+                                label={t('header.runOnce')}
+                                hint={t('schedule.runOnceHint')}
+                                onClick={handleRunOnce}
+                              />
+                            )}
+                            <UpdateScheduleItems
+                              groups={related}
+                              onSelect={handleUpdateSchedule}
+                            />
+                            <SubmitMenuItem
+                              icon={Check}
+                              label={t('header.reviewFirst')}
+                              hint={t('header.reviewFirstHint')}
+                              onClick={handleReview}
+                            />
+                            <SubmitMenuItem
+                              icon={CalendarPlus}
+                              label={scheduleLabel}
+                              hint={scheduleHint}
+                              onClick={handleSchedule}
+                            />
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </ButtonGroup>
@@ -396,7 +455,7 @@ export function FableBuilderHeader({
                   >
                     <MoreVertical className="h-4 w-4" />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-auto min-w-40">
+                  <DropdownMenuContent align="end" className="w-72">
                     <DropdownMenuItem onClick={undo} disabled={!canUndo}>
                       <Undo2 className="mr-2 h-4 w-4 shrink-0" />
                       <span className="whitespace-nowrap">
@@ -436,38 +495,41 @@ export function FableBuilderHeader({
                     >
                       <Save className="mr-2 h-4 w-4 shrink-0" />
                       <span className="whitespace-nowrap">
-                        {isExistingConfig
+                        {savesInPlace
                           ? t('save.triggerUpdate')
                           : t('save.triggerSave')}
                       </span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem
+                    <UpdateScheduleItems
+                      groups={editing ? [editing] : related}
+                      disabled={!canReview}
+                      onSelect={handleUpdateSchedule}
+                    />
+                    <SubmitMenuItem
+                      icon={Play}
+                      label={t('header.runOnce')}
+                      hint={
+                        editing
+                          ? t('schedule.runOnceHint')
+                          : t('header.runOnceHint')
+                      }
                       onClick={handleRunOnce}
                       disabled={!canReview}
-                    >
-                      <Play className="mr-2 h-4 w-4 shrink-0" />
-                      <span className="whitespace-nowrap">
-                        {t('header.runOnce')}
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    />
+                    <SubmitMenuItem
+                      icon={Check}
+                      label={t('header.reviewFirst')}
+                      hint={t('header.reviewFirstHint')}
                       onClick={handleReview}
                       disabled={!canReview}
-                    >
-                      <Check className="mr-2 h-4 w-4 shrink-0" />
-                      <span className="whitespace-nowrap">
-                        {t('header.reviewSubmit')}
-                      </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    />
+                    <SubmitMenuItem
+                      icon={CalendarPlus}
+                      label={scheduleLabel}
+                      hint={scheduleHint}
                       onClick={handleSchedule}
                       disabled={!canReview}
-                    >
-                      <CalendarClock className="mr-2 h-4 w-4 shrink-0" />
-                      <span className="whitespace-nowrap">
-                        {t('header.runOnSchedule')}
-                      </span>
-                    </DropdownMenuItem>
+                    />
                   </DropdownMenuContent>
                 </DropdownMenu>
 
@@ -509,12 +571,16 @@ export function FableBuilderHeader({
                 <Button
                   size="sm"
                   disabled={!isValid}
-                  onClick={() => setSubmitDialogOpen(true)}
+                  onClick={() =>
+                    editing
+                      ? handleUpdateSchedule(editing)
+                      : setSubmitDialogOpen(true)
+                  }
                   className="gap-2"
                 >
                   <Check className="h-4 w-4" />
                   <span className="hidden sm:inline">
-                    {t('header.submitJob')}
+                    {editing ? t('schedule.apply') : t('header.submitJob')}
                   </span>
                 </Button>
               </>
@@ -524,5 +590,57 @@ export function FableBuilderHeader({
       </header>
       <ConfigureHelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </>
+  )
+}
+
+/** Menu entries that put the workflow on a schedule it already runs on. */
+function UpdateScheduleItems({
+  groups,
+  disabled = false,
+  onSelect,
+}: {
+  groups: ReadonlyArray<ScheduleGroup>
+  disabled?: boolean
+  onSelect: (group: ScheduleGroup) => void
+}) {
+  const { t } = useTranslation('configure')
+  return groups.map((group) => (
+    <SubmitMenuItem
+      key={group.current.experiment_id}
+      icon={Clock}
+      label={t('schedule.applyNamed', { name: scheduleName(group.current) })}
+      hint={t('schedule.applyHint')}
+      disabled={disabled}
+      onClick={() => onSelect(group)}
+    />
+  ))
+}
+
+/** Menu entry that says below its label what it does. */
+function SubmitMenuItem({
+  icon: Icon,
+  label,
+  hint,
+  disabled,
+  onClick,
+}: {
+  icon: LucideIcon
+  label: string
+  hint: string
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <DropdownMenuItem
+      disabled={disabled}
+      onClick={onClick}
+      className="items-start"
+    >
+      <Icon className="mt-0.5 mr-2 h-4 w-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block truncate">{label}</span>
+        <span className="block text-muted-foreground">{hint}</span>
+      </span>
+    </DropdownMenuItem>
   )
 }

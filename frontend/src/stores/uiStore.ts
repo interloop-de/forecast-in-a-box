@@ -65,6 +65,10 @@ interface UiState {
   journalShowFlow: boolean
   setJournalShowFlow: (value: boolean) => void
 
+  // Schedules whose runs are listed, by schedule; absent leaves it to the list.
+  openSchedules: Record<string, boolean>
+  setScheduleOpen: (scheduleId: string, open: boolean) => void
+
   // Reset store
   reset: () => void
 }
@@ -83,6 +87,7 @@ const initialState = {
   paletteCompact: false,
   timeZone: 'UTC',
   journalShowFlow: false,
+  openSchedules: {} as Record<string, boolean>,
 }
 
 export const useUiStore = create<UiState>()(
@@ -132,6 +137,12 @@ export const useUiStore = create<UiState>()(
 
         // Forecast Journal flow preview (session-only — not persisted)
         setJournalShowFlow: (journalShowFlow) => set({ journalShowFlow }),
+
+        // Opened schedules in the run lists (session-only — not persisted)
+        setScheduleOpen: (scheduleId, open) =>
+          set((state) => ({
+            openSchedules: { ...state.openSchedules, [scheduleId]: open },
+          })),
 
         // Reset to initial state
         reset: () => set(initialState),

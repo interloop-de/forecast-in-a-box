@@ -16,8 +16,14 @@ import type { ForecastRunViewModel } from '@/features/journal/types'
 import type { GroupBy } from '@/features/journal/grouping/group-runs'
 import type { FacetToken } from '@/features/journal/facets/facet-types'
 import { useServerTime } from '@/api/hooks/useSchedules'
-import { groupRuns } from '@/features/journal/grouping/group-runs'
+import {
+  foldSchedules,
+  groupRuns,
+} from '@/features/journal/grouping/group-runs'
 import { ForecastRunRow } from '@/features/journal/components/ForecastRunRow'
+import { ScheduleRunsRow } from '@/features/journal/components/ScheduleRunsRow'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import { findGroup } from '@/features/schedules/utils/schedule-groups'
 import { JournalGroup } from '@/features/journal/components/JournalGroup'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { Card } from '@/components/ui/card'
@@ -30,6 +36,10 @@ interface ForecastRunListProps {
   /** Next step offered under the empty text. */
   emptyAction?: ReactNode
   groupBy?: GroupBy
+  /** The runs are a selection of all runs. */
+  isFiltered?: boolean
+  /** All runs are of one schedule. */
+  inSchedule?: boolean
   onToggleBookmark: (runId: string) => void
   onAddFacet?: (token: FacetToken) => void
   header?: ReactNode
@@ -46,6 +56,8 @@ export function ForecastRunList({
   emptyText,
   emptyAction,
   groupBy = 'none',
+  isFiltered = false,
+  inSchedule = false,
   onToggleBookmark,
   onAddFacet,
   header,
@@ -56,12 +68,14 @@ export function ForecastRunList({
 }: ForecastRunListProps) {
   const { t } = useTranslation('journal')
   const { serverTimeToLocal } = useServerTime()
+  const { groups } = useScheduleGroups()
 
-  function rows(items: Array<ForecastRunViewModel>): ReactNode {
-    return items.map((run) => (
+  function row(run: ForecastRunViewModel, isPartOfSchedule: boolean) {
+    return (
       <ForecastRunRow
         key={run.runId}
         run={run}
+        inSchedule={isPartOfSchedule}
         onToggleBookmark={onToggleBookmark}
         onAddFacet={onAddFacet}
         onToggleSelect={onToggleSelect}
@@ -69,15 +83,18 @@ export function ForecastRunList({
         selectDisabled={
           onToggleSelect !== undefined &&
           (run.status !== 'completed' ||
-            run.hasComparableOutput === false ||
+            (run.hasComparableOutput === false &&
+              run.hasPlotOutput === false) ||
             (selectionCap !== undefined &&
               selectedIds !== undefined &&
               selectedIds.size >= selectionCap &&
               !selectedIds.has(run.runId)))
         }
       />
-    ))
+    )
   }
+  const rows = (items: Array<ForecastRunViewModel>) =>
+    items.map((run) => row(run, inSchedule))
 
   let body: ReactNode
   if (isLoading) {
@@ -91,6 +108,26 @@ export function ForecastRunList({
       <div className="flex flex-col items-center gap-4 p-12 text-center text-muted-foreground">
         <P>{emptyText ?? t('empty')}</P>
         {emptyAction}
+      </div>
+    )
+  } else if (groupBy === 'schedule') {
+    body = (
+      <div className="divide-y divide-border">
+        {foldSchedules(runs, (run) => run.scheduleId).map((entry) => {
+          const group = findGroup(groups, entry.scheduleId)
+          return group ? (
+            <ScheduleRunsRow
+              key={entry.scheduleId}
+              group={group}
+              runs={entry.runs}
+              isFiltered={isFiltered}
+              hasCheckboxes={onToggleSelect !== undefined}
+              renderRun={(run) => row(run, true)}
+            />
+          ) : (
+            rows(entry.runs)
+          )
+        })}
       </div>
     )
   } else if (groupBy === 'none') {
@@ -110,8 +147,6 @@ export function ForecastRunList({
                   : t('dateGroup.older')
         } else if (group.id === '__untagged__') {
           label = t('group.untagged')
-        } else if (group.id === '__unscheduled__') {
-          label = t('group.unscheduled')
         } else {
           label = group.id
         }

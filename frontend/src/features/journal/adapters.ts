@@ -19,6 +19,10 @@ import type { ForecastRunViewModel } from '@/features/journal/types'
 import { getBlocksByKind, getFactory } from '@/api/types/fable.types'
 import { stripSystemTags } from '@/lib/system-tags'
 import { isGribDirOutput } from '@/features/executions/outputs/grib'
+import {
+  readablePlots,
+  runBaseTime,
+} from '@/features/executions/outputs/run-pairing'
 
 /** Title of the run's first source block. */
 export function deriveModelLabel(
@@ -33,7 +37,7 @@ export function deriveModelLabel(
 }
 
 /** Parse the wire progress string into a clamped 0–100 number. */
-function parseProgress(progress: string | null): number {
+export function parseProgress(progress: string | null): number {
   const value = parseFloat(progress ?? '') || 0
   return Math.min(Math.max(value, 0), 100)
 }
@@ -61,9 +65,11 @@ interface RunViewModelCore {
   attemptCount: number
   status: JobStatus
   createdAt: string
+  baseTime?: number | null
   /** 0–100; 0 for schedule runs. */
   progress: number
   blueprintId: string
+  blueprintVersion: number
   /** Undefined until the blueprint query resolves. */
   blueprint: FableRetrieveResponse | undefined
   catalogue: BlockFactoryCatalogue | undefined
@@ -73,6 +79,7 @@ interface RunViewModelCore {
   /** Of the produced outputs, how many are no longer retrievable. */
   lostOutputs: number
   hasComparableOutput: boolean | null
+  hasPlotOutput: boolean | null
   errorMessage: string | null
 }
 
@@ -93,18 +100,23 @@ function buildRunViewModel(core: RunViewModelCore): ForecastRunViewModel {
     status: core.status,
     progress: core.progress,
     createdAt: core.createdAt,
+    baseTime: core.baseTime,
     modelLabel: canDeriveBlocks ? deriveModelLabel(builder, catalogue) : null,
     outputCount: core.producedOutputs || sinkCount,
     lostOutputCount: core.lostOutputs,
     hasComparableOutput: core.hasComparableOutput,
+    hasPlotOutput: core.hasPlotOutput,
     errorMessage: core.errorMessage,
     outputKinds: canDeriveBlocks ? deriveSinkKinds(builder, catalogue) : [],
     tags: stripSystemTags(core.blueprint?.tags),
     blueprintId: core.blueprintId,
+    blueprintVersion: core.blueprintVersion,
     // useForecastRuns overrides these once the schedule/preset lists resolve.
     fromPreset: false,
     scheduleName: null,
     scheduleId: null,
+    scheduleCron: null,
+    trigger: null,
     isBookmarked: core.isBookmarked,
   }
 }
@@ -129,8 +141,14 @@ export function runDetailToViewModel({
     attemptCount: run.attempt_count,
     status: run.status,
     createdAt: run.created_at,
+    // The loaded workflow is the newest version, which may not be the one that ran.
+    baseTime:
+      blueprint && blueprint.version !== run.blueprint_version
+        ? undefined
+        : runBaseTime(run, blueprint?.builder),
     progress: parseProgress(run.progress),
     blueprintId: run.blueprint_id,
+    blueprintVersion: run.blueprint_version,
     blueprint,
     catalogue,
     isBookmarked,
@@ -140,14 +158,16 @@ export function runDetailToViewModel({
       ([taskId, meta]) =>
         isGribDirOutput(meta) && !(taskId in run.lost_task_ids),
     ),
+    hasPlotOutput: readablePlots(run).length > 0,
     errorMessage: run.status === 'failed' ? run.error : null,
   })
 }
 
 interface ScheduleRunToViewModelInput {
   run: ScheduleRunResponse
-  /** The schedule's blueprint id — schedule runs do not carry their own. */
+  /** The schedule's blueprint — schedule runs do not carry their own. */
   blueprintId: string
+  blueprintVersion: number
   blueprint: FableRetrieveResponse | undefined
   catalogue: BlockFactoryCatalogue | undefined
   isBookmarked: boolean
@@ -160,6 +180,7 @@ interface ScheduleRunToViewModelInput {
 export function scheduleRunToViewModel({
   run,
   blueprintId,
+  blueprintVersion,
   blueprint,
   catalogue,
   isBookmarked,
@@ -171,6 +192,7 @@ export function scheduleRunToViewModel({
     createdAt: run.created_at,
     progress: 0,
     blueprintId,
+    blueprintVersion,
     blueprint,
     catalogue,
     isBookmarked,
@@ -178,6 +200,7 @@ export function scheduleRunToViewModel({
     lostOutputs: 0,
     // The schedule endpoint carries no outputs; the pairing step decides.
     hasComparableOutput: null,
+    hasPlotOutput: null,
     errorMessage: null,
   })
 }

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import type { GlobalGlyphItem } from '@/api/types/fable.types'
 import { Button } from '@/components/ui/button'
 import { P } from '@/components/base/typography'
+import { PASSTHROUGH_USER_ID } from '@/hooks/useOwnership'
 import { useUser } from '@/hooks/useUser'
 
 interface GlyphListItemProps {
@@ -26,8 +27,6 @@ interface GlyphListItemProps {
   onEdit: (glyph: GlobalGlyphItem) => void
   onDelete: (glyph: GlobalGlyphItem) => void
 }
-
-const PASSTHROUGH_USER_ID = 'user'
 
 export function GlyphListItem({ glyph, onEdit, onDelete }: GlyphListItemProps) {
   const { t } = useTranslation('glyphs')

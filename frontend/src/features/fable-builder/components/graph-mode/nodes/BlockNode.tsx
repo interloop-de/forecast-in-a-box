@@ -45,6 +45,7 @@ import {
   BlockContextMenu,
 } from '@/features/fable-builder/components/shared/BlockActionMenu'
 import { BlockErrorOverlay } from '@/features/fable-builder/components/graph-mode/nodes/BlockErrorOverlay'
+import { SCHEDULE_HANDLE_ID } from '@/features/schedules/utils/schedule-node'
 import { TOUR, tourAttr } from '@/features/tutorials/anchors'
 import { cn } from '@/lib/utils'
 import { BlockName } from '@/features/fable-builder/components/shared/BlockName'
@@ -281,7 +282,7 @@ export const BlockNode = memo(function ({
                 inputPosition === Position.Right && '-right-2.5! left-auto!',
                 inputPosition === Position.Bottom && 'top-auto! -bottom-2.5!',
                 'border-foreground/30!',
-                'transition-all hover:scale-110',
+                'transition-[scale,border-color,box-shadow] hover:scale-110',
                 inputHandleDroppable && 'dnd-droppable',
               )}
               style={
@@ -292,6 +293,16 @@ export const BlockNode = memo(function ({
             />
           )
         })}
+
+        {factory.kind === 'source' && (
+          <Handle
+            type="target"
+            position={inputPosition}
+            id={SCHEDULE_HANDLE_ID}
+            isConnectable={false}
+            className="pointer-events-none opacity-0!"
+          />
+        )}
 
         {factory.kind !== 'sink' && (
           <AddNodeButton
@@ -315,7 +326,7 @@ export const BlockNode = memo(function ({
                 isHorizontalLayout ? '-right-2.5!' : '-bottom-2.5!',
                 outputPosition === Position.Left && 'right-auto! -left-2.5!',
                 outputPosition === Position.Top && '-top-2.5! bottom-auto!',
-                'transition-all hover:scale-110',
+                'transition-[scale,border-color,box-shadow] hover:scale-110',
                 outputHandleDroppable && 'dnd-droppable',
               )}
               style={

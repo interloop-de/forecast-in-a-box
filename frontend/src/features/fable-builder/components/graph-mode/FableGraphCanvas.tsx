@@ -8,7 +8,8 @@
  * does it submit to any jurisdiction.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Background,
   BackgroundVariant,
@@ -19,6 +20,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useUpdateNodeInternals,
 } from '@xyflow/react'
 import { FableEdgeComponent } from './FableEdge'
 import { BlockNode } from './nodes/BlockNode'
@@ -26,7 +28,14 @@ import { BlockDragPreview } from './BlockDragPreview'
 import { AddSourcePopover } from './AddSourcePopover'
 import { CanvasStatus } from './CanvasStatus'
 import type { BlockFactoryCatalogue } from '@/api/types/fable.types'
-import type { Connection, Edge, EdgeTypes, NodeTypes } from '@xyflow/react'
+import type {
+  Connection,
+  Edge,
+  EdgeTypes,
+  Node,
+  NodeTypes,
+  OnNodesChange,
+} from '@xyflow/react'
 import type { NodeDimensions } from '@/features/fable-builder/utils/layout-blocks'
 import type { FableNode } from './nodes/BlockNode'
 import { CanvasMiniMap } from '@/components/common/CanvasMiniMap'
@@ -37,6 +46,23 @@ import { fableToGraph } from '@/features/fable-builder/utils/fable-to-graph'
 import { useFableBuilderStore } from '@/features/fable-builder/stores/fableBuilderStore'
 import { useSidebarBlockDrop } from '@/features/fable-builder/hooks/useSidebarBlockDrop'
 import { useMedia } from '@/hooks/useMedia'
+import { useServerTime } from '@/api/hooks/useSchedules'
+import { EditScheduleDialog } from '@/features/schedules/components/EditScheduleDialog'
+import {
+  GraphScheduleContext,
+  ScheduleEdge,
+  ScheduleNode,
+} from '@/features/schedules/components/ScheduleNode'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import {
+  findGroup,
+  scheduleTiming,
+} from '@/features/schedules/utils/schedule-groups'
+import {
+  SCHEDULE_NODE_ID,
+  layoutSourcesFirst,
+  scheduleInFront,
+} from '@/features/schedules/utils/schedule-node'
 import { TOUR, tourAttr } from '@/features/tutorials/anchors'
 import { cn } from '@/lib/utils'
 
@@ -58,10 +84,12 @@ const nodeTypes: NodeTypes = {
   transformBlock: BlockNode,
   productBlock: BlockNode,
   sinkBlock: BlockNode,
+  schedule: ScheduleNode,
 }
 
 const edgeTypes: EdgeTypes = {
   fableEdge: FableEdgeComponent,
+  schedule: ScheduleEdge,
 }
 
 function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
@@ -83,11 +111,64 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
   const setHoveredEdge = useFableBuilderStore((state) => state.setHoveredEdge)
   const selectedBlockId = useFableBuilderStore((state) => state.selectedBlockId)
 
-  const { fitView, setViewport, getNodesBounds } = useReactFlow()
+  const { fitView, setViewport, getNodes, getNodesBounds } = useReactFlow()
   const { onDragOver, onDrop, dropMode } = useSidebarBlockDrop(catalogue)
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FableNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+
+  const { t } = useTranslation('schedules')
+  const { timeZone } = useServerTime()
+  const scheduleId = useFableBuilderStore((state) => state.scheduleId)
+  const { groups, isPending: areSchedulesPending } = useScheduleGroups()
+  const schedule = findGroup(groups, scheduleId)?.current
+  const hasSchedule = schedule !== undefined
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [scheduleSize, setScheduleSize] = useState<Node['measured']>()
+  // Derived from the blocks: it follows them when they are dragged.
+  const front = useMemo(() => {
+    if (!hasSchedule) return null
+    const { width, height } = scheduleSize ?? {}
+    return scheduleInFront(nodes, {
+      direction: layoutDirection,
+      levelOf: ({ position, measured }) =>
+        layoutDirection === 'LR'
+          ? position.y + (measured?.height ?? 0) / 2
+          : position.x + (measured?.width ?? 0) / 2,
+      size: width && height ? { width, height } : undefined,
+    })
+  }, [hasSchedule, nodes, layoutDirection, scheduleSize])
+  const shownNodes = useMemo(
+    () =>
+      front
+        ? [...nodes, { ...front.node, measured: scheduleSize } as FableNode]
+        : nodes,
+    [front, nodes, scheduleSize],
+  )
+  const shownEdges = useMemo(
+    () => (front ? [...edges, ...front.lines] : edges),
+    [front, edges],
+  )
+  const isScheduleUnplaced =
+    scheduleId !== null &&
+    (areSchedulesPending || (front !== null && !scheduleSize))
+  const layoutBlocks = useCallback(
+    (
+      blocks: Array<FableNode>,
+      links: Array<Edge>,
+      dimensions: NodeDimensions,
+    ) => {
+      const layout = <TNode extends Node>(
+        all: Array<TNode>,
+        allLinks: Array<Edge>,
+      ) =>
+        layoutNodes(all, allLinks, { direction: layoutDirection }, dimensions)
+      return hasSchedule
+        ? layoutSourcesFirst(blocks, links, layout, layoutDirection)
+        : layout(blocks, links)
+    },
+    [hasSchedule, layoutDirection],
+  )
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [sourceAnchor, setSourceAnchor] = useState<HTMLDivElement | null>(null)
@@ -99,6 +180,7 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
   const prevBlocksRef = useRef<typeof fable.blocks | null>(null)
   const prevLayoutTriggerRef = useRef(layoutTrigger)
   const prevLayoutDirectionRef = useRef(layoutDirection)
+  const prevHasScheduleRef = useRef(hasSchedule)
   const hasInitializedViewportRef = useRef<boolean>(false)
   const lastBlockCountRef = useRef<number>(0)
   // New nodes lay out at estimated sizes first — relaid out once measured.
@@ -140,9 +222,7 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
       }
       if (ready) {
         layoutHeightsRef.current = heightsOf(dims)
-        setNodes((current) =>
-          layoutNodes(current, edges, { direction: layoutDirection }, dims),
-        )
+        setNodes((current) => layoutBlocks(current, edges, dims))
       }
       setMeasurePending(false)
       setSettling(false)
@@ -152,14 +232,7 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
       cancelled = true
       cancelAnimationFrame(frame)
     }
-  }, [
-    measurePending,
-    nodes,
-    edges,
-    layoutDirection,
-    measuredDimensions,
-    setNodes,
-  ])
+  }, [measurePending, nodes, edges, layoutBlocks, measuredDimensions, setNodes])
 
   useEffect(() => {
     // Use reference equality instead of JSON.stringify for change detection.
@@ -168,25 +241,22 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
     const blocksChanged = fable.blocks !== prevBlocksRef.current
     const layoutChanged =
       layoutTrigger !== prevLayoutTriggerRef.current ||
-      layoutDirection !== prevLayoutDirectionRef.current
+      layoutDirection !== prevLayoutDirectionRef.current ||
+      hasSchedule !== prevHasScheduleRef.current
 
     if (!blocksChanged && !layoutChanged) return
 
     prevBlocksRef.current = fable.blocks
     prevLayoutTriggerRef.current = layoutTrigger
     prevLayoutDirectionRef.current = layoutDirection
+    prevHasScheduleRef.current = hasSchedule
 
     const { nodes: newNodes, edges: newEdges } = fableToGraph(fable, catalogue)
 
     // Pre-render heights; the resize relayout below corrects them.
     const dimensions = measuredDimensions()
     layoutHeightsRef.current = heightsOf(dimensions)
-    const layouted = layoutNodes(
-      newNodes,
-      newEdges,
-      { direction: layoutDirection },
-      dimensions,
-    )
+    const layouted = layoutBlocks(newNodes, newEdges, dimensions)
 
     // Detect preset load: going from 0 blocks to multiple blocks
     // In this case, reset the viewport initialization to reposition the graph
@@ -221,6 +291,8 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
     catalogue,
     layoutTrigger,
     layoutDirection,
+    hasSchedule,
+    layoutBlocks,
     measuredDimensions,
     setNodes,
     setEdges,
@@ -242,9 +314,7 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
         })
         if (!drifted) return
         layoutHeightsRef.current = heightsOf(dims)
-        setNodes((current) =>
-          layoutNodes(current, edges, { direction: layoutDirection }, dims),
-        )
+        setNodes((current) => layoutBlocks(current, edges, dims))
       }, RESIZE_RELAYOUT_DELAY_MS)
     })
     container
@@ -257,11 +327,17 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
   }, [
     nodeIds,
     edges,
-    layoutDirection,
+    layoutBlocks,
     measurePending,
     measuredDimensions,
     setNodes,
   ])
+
+  // The handles change sides; React Flow measures them only with the card size.
+  const updateNodeInternals = useUpdateNodeInternals()
+  useEffect(() => {
+    updateNodeInternals(getNodes().map((node) => node.id))
+  }, [layoutDirection, getNodes, updateNodeInternals])
 
   // Position viewport once on initial load based on layout direction
   // TB: center X on desktop, left-align on mobile, near top Y
@@ -270,12 +346,12 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
     if (hasInitializedViewportRef.current) return
     if (nodes.length === 0) return
     // Bounds shift when the measured layout lands — position after it.
-    if (settling) return
+    if (settling || isScheduleUnplaced) return
 
     const container = containerRef.current
     if (!container) return
 
-    const bounds = getNodesBounds(nodes)
+    const bounds = getNodesBounds(shownNodes)
     if (bounds.width === 0 && bounds.height === 0) return
 
     const containerWidth = container.clientWidth
@@ -327,7 +403,15 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
 
     setViewport({ x, y, zoom: 1 })
     hasInitializedViewportRef.current = true
-  }, [nodes, layoutDirection, setViewport, settling])
+  }, [
+    nodes,
+    shownNodes,
+    layoutDirection,
+    setViewport,
+    settling,
+    isScheduleUnplaced,
+    getNodesBounds,
+  ])
 
   // Respond to fit view trigger from the header
   useEffect(() => {
@@ -381,6 +465,17 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
     })
   }, [selectedBlockId, setNodes])
 
+  const handleNodesChange = useCallback<OnNodesChange<FableNode>>(
+    (changes) => {
+      for (const change of changes.getForNode(SCHEDULE_NODE_ID)) {
+        if (change.type === 'dimensions') setScheduleSize(change.dimensions)
+      }
+      changes.removeForNode(SCHEDULE_NODE_ID)
+      onNodesChange(changes)
+    },
+    [onNodesChange],
+  )
+
   const onConnect = useCallback(
     (connection: Connection) => {
       if (connection.source && connection.target && connection.targetHandle) {
@@ -414,6 +509,7 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
 
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: FableNode) => {
+      if (node.id === SCHEDULE_NODE_ID) return
       // Sheet layout: tap = configure (no docked panel to reflect selection).
       if (!isDesktop) {
         openMobileConfig(node.id)
@@ -434,6 +530,13 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
     [setHoveredEdge],
   )
 
+  const graphSchedule = schedule && {
+    label: scheduleTiming(schedule, timeZone),
+    isEnabled: schedule.enabled,
+    hint: t('actions.editSettings'),
+    onOpen: () => setSettingsOpen(true),
+  }
+
   // Clicking empty canvas intentionally does NOT deselect the node
   // The sidebar stays with the last-selected node's config. To
   // deselect, use the X button in the ConfigPanel header.
@@ -451,45 +554,56 @@ function FableGraphCanvasInner({ catalogue }: FableGraphCanvasProps) {
         className="pointer-events-none absolute top-1/3 left-1/2 h-px w-px"
       />
       <AddSourcePopover anchor={sourceAnchor} catalogue={catalogue} />
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onNodeClick={onNodeClick}
-        onEdgeMouseEnter={onEdgeMouseEnter}
-        onEdgeMouseLeave={onEdgeMouseLeave}
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        nodesDraggable={!nodesLocked}
-        className={cn(
-          'bg-slate-50 dark:bg-slate-950',
-          // Instant hide while settling; fade in once the layout is final.
-          settling ? 'opacity-0' : 'transition-opacity duration-150',
-        )}
-        // Default 0.5 floor can't fit a wide pipeline into a phone container.
-        minZoom={0.1}
-      >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={24}
-          size={1.5}
-          color="#cbd5e1"
-          className="dark:opacity-30"
+      <GraphScheduleContext value={graphSchedule}>
+        <ReactFlow
+          nodes={shownNodes}
+          edges={shownEdges}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onNodeClick={onNodeClick}
+          onEdgeMouseEnter={onEdgeMouseEnter}
+          onEdgeMouseLeave={onEdgeMouseLeave}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          nodesDraggable={!nodesLocked}
+          className={cn(
+            'bg-slate-50 dark:bg-slate-950',
+            // Instant hide while settling; fade in once the layout is final.
+            settling || isScheduleUnplaced
+              ? 'opacity-0'
+              : 'transition-opacity duration-150',
+          )}
+          // Default 0.5 floor can't fit a wide pipeline into a phone container.
+          minZoom={0.1}
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={24}
+            size={1.5}
+            color="#cbd5e1"
+            className="dark:opacity-30"
+          />
+          <Controls
+            showInteractive={false}
+            position="bottom-left"
+            className="bottom-2! left-2!"
+          />
+          {isDesktop && (
+            <CanvasStatus nodeCount={nodes.length} edgeCount={edges.length} />
+          )}
+          {isMiniMapOpen && isDesktop && <CanvasMiniMap />}
+        </ReactFlow>
+      </GraphScheduleContext>
+      {schedule && (
+        <EditScheduleDialog
+          schedule={schedule}
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
         />
-        <Controls
-          showInteractive={false}
-          position="bottom-left"
-          className="bottom-2! left-2!"
-        />
-        {isDesktop && (
-          <CanvasStatus nodeCount={nodes.length} edgeCount={edges.length} />
-        )}
-        {isMiniMapOpen && isDesktop && <CanvasMiniMap />}
-      </ReactFlow>
+      )}
       <BlockDragPreview mode={dropMode} />
     </div>
   )

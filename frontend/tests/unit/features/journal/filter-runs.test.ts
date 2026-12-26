@@ -13,6 +13,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ForecastRunViewModel } from '@/features/journal/types'
 import {
+  countTabs,
+  filterByTrigger,
   filterRuns,
   withStoppedFilter,
 } from '@/features/journal/utils/filter-runs'
@@ -34,10 +36,14 @@ function run(overrides: Partial<ForecastRunViewModel>): ForecastRunViewModel {
     outputKinds: ['image'],
     tags: ['europe'],
     blueprintId: 'bp-1',
+    blueprintVersion: 1,
     fromPreset: false,
     scheduleName: null,
     scheduleId: null,
+    scheduleCron: null,
+    trigger: null,
     hasComparableOutput: null,
+    hasPlotOutput: null,
     isBookmarked: false,
     ...overrides,
   }
@@ -186,5 +192,32 @@ describe('status tabs (ecmwf#770)', () => {
     ])
     // A shared ?status=stopped link keeps its tab.
     expect(withStoppedFilter(base, false, 'stopped')).toContain('stopped')
+  })
+})
+
+describe('filterByTrigger', () => {
+  const mixed = [
+    run({ runId: 'on', trigger: 'schedule' }),
+    run({ runId: 'off', trigger: 'scheduleOff', status: 'stopping' }),
+    run({ runId: 'single', trigger: 'single', status: 'preparing' }),
+  ]
+  const idsFor = (filter: 'all' | 'schedule' | 'single') =>
+    filterByTrigger(mixed, filter).map(({ runId }) => runId)
+
+  it('counts runs of a disabled schedule as scheduled', () => {
+    expect(idsFor('all')).toEqual(['on', 'off', 'single'])
+    expect(idsFor('schedule')).toEqual(['on', 'off'])
+    expect(idsFor('single')).toEqual(['single'])
+  })
+
+  it('counts each status under the tab that lists it', () => {
+    expect(countTabs(mixed)).toEqual({
+      all: 3,
+      submitted: 1,
+      running: 1,
+      completed: 1,
+      failed: 0,
+      stopped: 0,
+    })
   })
 })

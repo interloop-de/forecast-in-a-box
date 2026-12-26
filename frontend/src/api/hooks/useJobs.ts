@@ -54,12 +54,16 @@ export const jobKeys = {
     [...jobKeys.all, 'compilation', jobId] as const,
 }
 
-export function useJobStatus(jobId: string | undefined) {
-  return useQuery<JobExecutionDetail>({
-    queryKey: jobKeys.status(jobId ?? ''),
-    queryFn: () => getJobStatus(jobId!),
-    enabled: !!jobId,
+function isGone(error: Error | null): boolean {
+  return error instanceof ApiClientError && error.status === 404
+}
+
+export function jobStatusQueryOptions(jobId: string) {
+  return queryOptions({
+    queryKey: jobKeys.status(jobId),
+    queryFn: () => getJobStatus(jobId),
     refetchInterval: (query) => {
+      if (isGone(query.state.error)) return false
       const status = query.state.data?.status
       if (!status) return 2000
       if (isTerminalStatus(status)) return false
@@ -69,6 +73,13 @@ export function useJobStatus(jobId: string | undefined) {
     // Busy while the gateway stops a run; the next poll catches up.
     meta: { expectedErrorStatuses: [503] },
     structuralSharing: shareRunDetail,
+  })
+}
+
+export function useJobStatus(jobId: string | undefined) {
+  return useQuery({
+    ...jobStatusQueryOptions(jobId ?? ''),
+    enabled: !!jobId,
   })
 }
 
@@ -82,8 +93,7 @@ export function jobAttemptQueryOptions(jobId: string, attempt: number) {
       const status = query.state.data?.status
       return status && !isTerminalStatus(status) ? 3000 : false
     },
-    retry: (count, error) =>
-      !(error instanceof ApiClientError && error.status === 404) && count < 2,
+    retry: (count, error) => !isGone(error) && count < 2,
   })
 }
 

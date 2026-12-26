@@ -2,7 +2,7 @@
   "page": {
     "title": "Runs",
     "description": "Monitor and manage your forecast runs",
-    "scheduledRuns": "Scheduled runs"
+    "schedules": "Schedules"
   },
   "detail": {
     "backLink": "Runs",
@@ -477,6 +477,9 @@
     "next": "Next",
     "page": "Page {{current}} of {{total}}"
   },
+  "series": {
+    "openSchedule": "Open schedule"
+  },
   "attempts": {
     "title": "Attempts",
     "attempt": "Attempt {{number}}",
@@ -501,5 +504,30 @@
       "minutes": "{{a}} m {{b}} s",
       "seconds": "{{a}} s"
     }
+  },
+  "compareRuns": {
+    "open": "Compare with other runs",
+    "loading": "Loading runs..."
+  },
+  "runHint": {
+    "name": "Name",
+    "baseTime": "Base time",
+    "scheduled": "Scheduled for",
+    "started": "Started",
+    "late_one": "{{count}} min late",
+    "late_other": "{{count}} min late",
+    "restarted": "Attempt {{number}}, {{time}}",
+    "duration": "Took",
+    "results": "Results",
+    "plots_one": "{{count}} plot",
+    "plots_other": "{{count}} plots",
+    "outputs_one": "{{count}} output",
+    "outputs_other": "{{count}} outputs",
+    "none": "none",
+    "unknown": "unknown",
+    "open": "Click to open this run",
+    "current": "This run",
+    "compare": "Click to compare with this run",
+    "notCompleted": "Only a completed run can be compared"
   }
 }

@@ -21,6 +21,21 @@ import { RunDetailPage } from '@/features/executions/components/RunDetailPage'
 const searchSchema = z.object({
   /** Attempt on screen; absent shows the latest. */
   attempt: z.coerce.number().int().min(1).optional().catch(undefined),
+  /** Opens the plot viewer against another attempt (number) or run (id). */
+  compare: z
+    .union([z.number().int().min(1), z.string().min(1)])
+    .optional()
+    .catch(undefined),
+  /** Task id of the plot that opens in the viewer; absent opens the first one of `compare`. */
+  plot: z.string().optional(),
+  /** Task id of the plot on the other side; absent takes the one that goes with `plot`. */
+  other: z.string().optional().catch(undefined),
+  /** False lets the two sides step on their own. */
+  linked: z.boolean().optional().catch(undefined),
+  /** Open panel under the timeline. */
+  panel: z.literal('compare').optional().catch(undefined),
+  /** Run picked in that panel. */
+  with: z.string().optional().catch(undefined),
   mimes: z.string().optional(),
   dims: z.string().optional(),
   groupBy: z

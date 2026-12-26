@@ -45,12 +45,13 @@ const DEFAULT_OPTIONS: LayoutOptions & {
   align: undefined, // Center alignment for symmetrical layout
 }
 
-export function layoutNodes(
-  nodes: Array<Node<FableNodeData>>,
+/** An edge with a high `data.weight` keeps its blocks in neighbouring ranks. */
+export function layoutNodes<TNode extends Node>(
+  nodes: Array<TNode>,
   edges: Array<Edge>,
   options: LayoutOptions = {},
   nodeDimensions?: NodeDimensions,
-): Array<Node<FableNodeData>> {
+): Array<TNode> {
   const opts = { ...DEFAULT_OPTIONS, ...options }
 
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}))
@@ -80,7 +81,12 @@ export function layoutNodes(
   }
 
   for (const edge of edges) {
-    g.setEdge(edge.source, edge.target)
+    const weight = edge.data?.weight
+    g.setEdge(
+      edge.source,
+      edge.target,
+      typeof weight === 'number' ? { weight } : {},
+    )
   }
 
   Dagre.layout(g)

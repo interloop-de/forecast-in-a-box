@@ -14,13 +14,14 @@ import { useState } from 'react'
 import {
   BookmarkMinus,
   BookmarkPlus,
-  CalendarClock,
   CircleStop,
+  Clock,
   Columns2,
+  FlaskConical,
   Loader2,
   MoreVertical,
-  Pencil,
   Trash2,
+  Workflow,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
@@ -29,12 +30,13 @@ import type { ForecastRunViewModel } from '@/features/journal/types'
 import { useUpsertFable } from '@/api/hooks/useFable'
 import { useDeleteJob, useStopJob } from '@/api/hooks/useJobs'
 import { isStoppableStatus, isTerminalStatus } from '@/api/types/job.types'
-import { buildPreviousRunComparison } from '@/features/visualise/compare-runs'
 import {
   isOneoffBlueprint,
   withOneoffTag,
   withoutOneoffTag,
 } from '@/lib/system-tags'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import { findGroupByBlueprint } from '@/features/schedules/utils/schedule-groups'
 import { showToast } from '@/lib/toast'
 import {
   AlertDialog,
@@ -60,42 +62,15 @@ interface RunRowMenuProps {
 }
 
 export function RunRowMenu({ run, blueprint }: RunRowMenuProps) {
-  const { t } = useTranslation(['journal', 'executions'])
+  const { t } = useTranslation(['journal', 'executions', 'schedules'])
   const navigate = useNavigate()
+  const { groups } = useScheduleGroups()
+  const scheduleGroup = findGroupByBlueprint(groups, run.blueprintId)
   const upsertFable = useUpsertFable()
   const deleteJob = useDeleteJob()
   const stopJob = useStopJob()
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [stopOpen, setStopOpen] = useState(false)
-  const [comparing, setComparing] = useState(false)
-
-  async function handleCompareWithPrevious() {
-    if (!run.scheduleId) return
-    setComparing(true)
-    try {
-      const result = await buildPreviousRunComparison({
-        runId: run.runId,
-        scheduleId: run.scheduleId,
-        createdAt: run.createdAt,
-        displayName: run.displayName,
-      })
-      if (!result.ok) {
-        showToast.error(
-          result.reason === 'noPrevious'
-            ? t('toast.noPreviousRun')
-            : t('toast.noGribOutput'),
-        )
-        return
-      }
-      void navigate({ to: '/visualise', search: result.search })
-    } catch (err) {
-      showToast.error(
-        err instanceof Error ? err.message : t('toast.compareFailed'),
-      )
-    } finally {
-      setComparing(false)
-    }
-  }
 
   // No one-off marker means the blueprint is already a saved preset.
   const isPreset = blueprint != null && !isOneoffBlueprint(blueprint.tags)
@@ -107,6 +82,7 @@ export function RunRowMenu({ run, blueprint }: RunRowMenuProps) {
         fable: blueprint.builder,
         fableId: blueprint.blueprint_id,
         fableVersion: blueprint.version,
+        parentId: blueprint.parent_id ?? undefined,
         display_name: blueprint.display_name ?? '',
         display_description: blueprint.display_description ?? '',
         tags: isPreset
@@ -160,13 +136,33 @@ export function RunRowMenu({ run, blueprint }: RunRowMenuProps) {
             onClick={() =>
               navigate({
                 to: '/configure',
-                search: { fableId: run.blueprintId },
+                search: {
+                  fableId: run.blueprintId,
+                  version: run.blueprintVersion,
+                  schedule: scheduleGroup?.current.experiment_id,
+                },
               })
             }
           >
-            <Pencil className="h-4 w-4" />
+            <Workflow className="h-4 w-4" />
             {t('item.editConfig')}
           </DropdownMenuItem>
+          {scheduleGroup && (
+            <DropdownMenuItem
+              onClick={() =>
+                navigate({
+                  to: '/configure',
+                  search: {
+                    fableId: run.blueprintId,
+                    version: run.blueprintVersion,
+                  },
+                })
+              }
+            >
+              <FlaskConical className="h-4 w-4" />
+              {t('schedules:variation.try')}
+            </DropdownMenuItem>
+          )}
           {run.scheduleId && (
             <DropdownMenuItem
               onClick={() =>
@@ -176,17 +172,22 @@ export function RunRowMenu({ run, blueprint }: RunRowMenuProps) {
                 })
               }
             >
-              <CalendarClock className="h-4 w-4" />
+              <Clock className="h-4 w-4" />
               {t('item.openSchedule')}
             </DropdownMenuItem>
           )}
-          {run.scheduleId && run.status === 'completed' && (
+          {run.status === 'completed' && (
             <DropdownMenuItem
-              disabled={comparing}
-              onClick={() => void handleCompareWithPrevious()}
+              onClick={() =>
+                navigate({
+                  to: '/execute/$jobId',
+                  params: { jobId: run.runId },
+                  search: { panel: 'compare' },
+                })
+              }
             >
               <Columns2 className="h-4 w-4" />
-              {t('item.compareWithPrevious')}
+              {t('executions:compareRuns.open')}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem

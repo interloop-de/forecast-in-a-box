@@ -33,6 +33,8 @@ import type {
   BlockInstanceId,
   FableBuilderV1,
 } from '@/api/types/fable.types'
+import type { Edge, Node } from '@xyflow/react'
+import type { GraphSchedule } from '@/features/schedules/components/ScheduleNode'
 import type { JobStatus } from '@/api/types/job.types'
 import type { NodeDimensions } from '@/features/fable-builder/utils/layout-blocks'
 import { useFableValidation } from '@/api/hooks/useFable'
@@ -45,7 +47,17 @@ import {
 } from '@/features/fable-builder/utils/fable-to-graph'
 import { layoutNodes } from '@/features/fable-builder/utils/layout-blocks'
 import { BeamEdge } from '@/features/executions/components/BeamEdge'
-import { RunNode } from '@/features/executions/components/RunNode'
+import {
+  GraphScheduleContext,
+  ScheduleEdge,
+  ScheduleNode,
+} from '@/features/schedules/components/ScheduleNode'
+import {
+  SCHEDULE_NODE_ID,
+  layoutSourcesFirst,
+  scheduleInFront,
+} from '@/features/schedules/utils/schedule-node'
+import { HANDLE_Y_PX, RunNode } from '@/features/executions/components/RunNode'
 import { useExecutionHoverStore } from '@/features/executions/stores/executionHoverStore'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -107,6 +119,8 @@ interface RunCanvasProps {
   plannedBlockIds?: ReadonlyArray<BlockInstanceId> | null
   /** As-run values by block then option; absent while loading or unrecorded. */
   resolvedConfig?: Record<string, Record<string, string | null>>
+  /** The schedule that starts the workflow. */
+  schedule?: GraphSchedule
 }
 
 /** Fit never zooms past 1:1 — a tiny graph stays natural-sized, not blown up. */
@@ -117,7 +131,8 @@ const EMPTY_RESOLVED: Record<string, Record<string, string>> = {}
 
 const EMPTY_TYPES: Record<string, Record<string, string>> = {}
 
-const nodeTypes: Record<string, typeof RunNode> = {
+const nodeTypes = {
+  schedule: ScheduleNode,
   sourceBlock: RunNode,
   transformBlock: RunNode,
   productBlock: RunNode,
@@ -125,6 +140,7 @@ const nodeTypes: Record<string, typeof RunNode> = {
 }
 
 const edgeTypes = {
+  schedule: ScheduleEdge,
   beam: BeamEdge,
 }
 
@@ -135,7 +151,9 @@ function RunCanvasInner({
   completedBlockIds,
   plannedBlockIds,
   resolvedConfig,
+  schedule,
 }: RunCanvasProps) {
+  const hasSchedule = schedule !== undefined
   // Primitive selectors (per field) — an object-returning selector would
   // mint a new reference each render and loop Zustand's Object.is check.
   const selectedBlockId = useExecutionHoverStore(
@@ -154,6 +172,8 @@ function RunCanvasInner({
   const { fitView } = useReactFlow()
   const containerRef = useRef<HTMLDivElement>(null)
   const isInitialRender = useRef(true)
+  // Hidden until the first fit: before it the graph sits unscaled in the corner.
+  const [isFitted, setIsFitted] = useState(false)
 
   useEffect(() => {
     if (!maximized) return
@@ -173,7 +193,7 @@ function RunCanvasInner({
     requestAnimationFrame(() => {
       fitView({ duration: 300, padding: '4.5%', maxZoom: FIT_MAX_ZOOM })
     })
-  }, [showConfig, fitView])
+  }, [showConfig, hasSchedule, fitView])
 
   // React Flow's mount-time fit locks to the initial container size; refit
   // on resize so wide↔narrow transitions don't strand nodes outside the viewport.
@@ -181,12 +201,17 @@ function RunCanvasInner({
     const element = containerRef.current
     if (!element) return
     let timer = 0
+    let isFirst = true
     const observer = new ResizeObserver((entries) => {
       const { width, height } = entries[entries.length - 1].contentRect
       if (width === 0 || height === 0) return // skip transient 0×0 during reflow
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        fitView({ padding: '6.5%', duration: 200, maxZoom: FIT_MAX_ZOOM })
+        const duration = isFirst ? 0 : 200
+        isFirst = false
+        void fitView({ padding: '6.5%', duration, maxZoom: FIT_MAX_ZOOM }).then(
+          () => setIsFitted(true),
+        )
       }, 80)
     })
     observer.observe(element)
@@ -217,18 +242,30 @@ function RunCanvasInner({
     const nodes = fableToNodes(fable, catalogue)
     const edgeList = fableToEdges(fable, catalogue)
     // 200/130 = RunNode's real size (the 280 default padded gaps); 48s apart.
-    const laid = layoutNodes(
-      nodes,
-      edgeList,
-      {
-        direction: 'LR',
-        nodeWidth: 200,
-        nodeHeight: 130,
-        nodeSpacingX: 48,
-        nodeSpacingY: 48,
-      },
-      nodeSizes,
-    )
+    const layout = (blocks: Array<Node>, links: Array<Edge>) =>
+      layoutNodes(
+        blocks,
+        links,
+        {
+          direction: 'LR',
+          nodeWidth: 200,
+          nodeHeight: 130,
+          nodeSpacingX: 48,
+          nodeSpacingY: 48,
+        },
+        nodeSizes,
+      )
+    const blocks = hasSchedule
+      ? layoutSourcesFirst(nodes, edgeList, layout, 'LR')
+      : layout(nodes, edgeList)
+    const front = hasSchedule
+      ? scheduleInFront(blocks, {
+          direction: 'LR',
+          levelOf: ({ position }) => position.y + HANDLE_Y_PX,
+          size: nodeSizes?.[SCHEDULE_NODE_ID],
+        })
+      : null
+    const laidOut = front ? [...blocks, front.node] : blocks
     const hasPlanInfo = blockProgress.plannedSet.size > 0
     const remapped = edgeList.map((e) => {
       // Running → every edge gets the ambient beam (track + drifting dots);
@@ -245,11 +282,11 @@ function RunCanvasInner({
       }
     })
     return {
-      layoutedNodes: laid,
-      edges: remapped,
-      canvasHeight: computeCanvasHeight(laid),
+      layoutedNodes: laidOut,
+      edges: front ? [...remapped, ...front.lines] : remapped,
+      canvasHeight: computeCanvasHeight(laidOut),
     }
-  }, [fable, catalogue, isRunning, blockProgress, nodeSizes])
+  }, [fable, catalogue, isRunning, blockProgress, nodeSizes, hasSchedule])
   // React Flow owns the node state so its measurements stick across rebuilds.
   const [nodes, setNodes, onNodesChange] = useNodesState(layoutedNodes)
   useEffect(() => {
@@ -269,95 +306,101 @@ function RunCanvasInner({
     <ShowConfigContext value={showConfig}>
       <ResolvedConfigContext value={resolvedConfig ?? EMPTY_RESOLVED}>
         <BlockProgressContext value={blockProgress}>
-          <div
-            ref={containerRef}
-            style={maximized ? undefined : { height: `${canvasHeight}px` }}
-            className={cn(
-              'relative overflow-hidden',
-              maximized
-                ? 'fixed inset-0 z-50 bg-background'
-                : [
-                    'rounded-lg',
-                    // Narrow: inline `height` is the authority (React Flow needs a
-                    // definite height, not just `min-height`). Wide: `!h-full`
-                    // overrides it so the canvas fills the bounded column.
-                    'min-[1280px]:!h-full min-[1280px]:min-h-0 min-[1280px]:flex-1',
-                  ],
-            )}
-          >
-            <ReactFlow
-              nodes={nodes}
-              onNodesChange={onNodesChange}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              edgeTypes={edgeTypes}
-              nodesDraggable={false}
-              nodesConnectable={false}
-              elementsSelectable={false}
-              panOnDrag={true}
-              zoomOnScroll={true}
-              fitView={true}
-              fitViewOptions={{ padding: '6.5%', maxZoom: FIT_MAX_ZOOM }}
-              // Default 0.5 floor can't fit a wide pipeline into a phone container.
-              minZoom={0.1}
-              onNodeClick={(_event, node) => {
-                // Toggle: click the already-selected block to clear.
-                setSelectedBlockId(selectedBlockId === node.id ? null : node.id)
-              }}
-              onPaneClick={() => {
-                if (selectedBlockId !== null) setSelectedBlockId(null)
-              }}
+          <GraphScheduleContext value={schedule}>
+            <div
+              ref={containerRef}
+              style={maximized ? undefined : { height: `${canvasHeight}px` }}
+              className={cn(
+                'relative overflow-hidden',
+                maximized
+                  ? 'fixed inset-0 z-50 bg-background'
+                  : [
+                      'rounded-lg',
+                      // Narrow: inline `height` is the authority (React Flow needs a
+                      // definite height, not just `min-height`). Wide: `!h-full`
+                      // overrides it so the canvas fills the bounded column.
+                      'min-[1280px]:!h-full min-[1280px]:min-h-0 min-[1280px]:flex-1',
+                    ],
+              )}
             >
-              <Background
-                variant={BackgroundVariant.Dots}
-                gap={24}
-                size={1.5}
-                color="#cbd5e1"
-                className="dark:opacity-30"
-              />
-              <Controls
-                showInteractive={false}
-                position="bottom-left"
-                className="bottom-2! left-2!"
-              />
-              {showMiniMap && <CanvasMiniMap />}
-              <Panel position="top-left" className="top-2! left-2!">
-                <label className="flex h-7 cursor-pointer items-center gap-2 rounded-md border bg-background/80 px-2.5 text-sm font-medium shadow-xs backdrop-blur-sm hover:bg-muted">
-                  <Checkbox
-                    checked={showConfig}
-                    onCheckedChange={(checked) => setShowConfig(checked)}
-                    // A neutral tick: no primary fill on the canvas.
-                    className="data-checked:border-input data-checked:bg-transparent data-checked:text-foreground dark:data-checked:bg-input/30"
-                  />
-                  {t('detail.parameters')}
-                </label>
-              </Panel>
-              <Panel position="top-right" className="top-2! right-2!">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-7 w-7 bg-background/80 backdrop-blur-sm"
-                  onClick={() => setMaximized((prev) => !prev)}
-                  aria-label={t(
-                    maximized
-                      ? 'detail.restoreCanvas'
-                      : 'detail.maximizeCanvas',
-                  )}
-                  title={t(
-                    maximized
-                      ? 'detail.restoreCanvas'
-                      : 'detail.maximizeCanvas',
-                  )}
-                >
-                  {maximized ? (
-                    <Minimize2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-              </Panel>
-            </ReactFlow>
-          </div>
+              <ReactFlow
+                nodes={nodes}
+                onNodesChange={onNodesChange}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                elementsSelectable={false}
+                className={cn(!isFitted && 'opacity-0')}
+                panOnDrag={true}
+                zoomOnScroll={true}
+                fitView={true}
+                fitViewOptions={{ padding: '6.5%', maxZoom: FIT_MAX_ZOOM }}
+                // Default 0.5 floor can't fit a wide pipeline into a phone container.
+                minZoom={0.1}
+                onNodeClick={(_event, node) => {
+                  if (node.id === SCHEDULE_NODE_ID) return
+                  // Toggle: click the already-selected block to clear.
+                  setSelectedBlockId(
+                    selectedBlockId === node.id ? null : node.id,
+                  )
+                }}
+                onPaneClick={() => {
+                  if (selectedBlockId !== null) setSelectedBlockId(null)
+                }}
+              >
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={24}
+                  size={1.5}
+                  color="#cbd5e1"
+                  className="dark:opacity-30"
+                />
+                <Controls
+                  showInteractive={false}
+                  position="bottom-left"
+                  className="bottom-2! left-2!"
+                />
+                {showMiniMap && <CanvasMiniMap />}
+                <Panel position="top-left" className="top-2! left-2!">
+                  <label className="flex h-7 cursor-pointer items-center gap-2 rounded-md border bg-background/80 px-2.5 text-sm font-medium shadow-xs backdrop-blur-sm hover:bg-muted">
+                    <Checkbox
+                      checked={showConfig}
+                      onCheckedChange={(checked) => setShowConfig(checked)}
+                      // A neutral tick: no primary fill on the canvas.
+                      className="data-checked:border-input data-checked:bg-transparent data-checked:text-foreground dark:data-checked:bg-input/30"
+                    />
+                    {t('detail.parameters')}
+                  </label>
+                </Panel>
+                <Panel position="top-right" className="top-2! right-2!">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-7 w-7 bg-background/80 backdrop-blur-sm"
+                    onClick={() => setMaximized((prev) => !prev)}
+                    aria-label={t(
+                      maximized
+                        ? 'detail.restoreCanvas'
+                        : 'detail.maximizeCanvas',
+                    )}
+                    title={t(
+                      maximized
+                        ? 'detail.restoreCanvas'
+                        : 'detail.maximizeCanvas',
+                    )}
+                  >
+                    {maximized ? (
+                      <Minimize2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </Panel>
+              </ReactFlow>
+            </div>
+          </GraphScheduleContext>
         </BlockProgressContext>
       </ResolvedConfigContext>
     </ShowConfigContext>

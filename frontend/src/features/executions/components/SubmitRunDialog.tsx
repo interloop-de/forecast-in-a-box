@@ -30,7 +30,10 @@ import {
   isDefaultEnvironment,
 } from '@/api/types/job.types'
 import { useBlockCatalogue, useFableRetrieve } from '@/api/hooks/useFable'
-import { buildDefaultJobName } from '@/features/executions/utils/job-name'
+import {
+  buildDefaultJobName,
+  withoutTimestamp,
+} from '@/features/executions/utils/job-name'
 import { useSubmitFable } from '@/api/hooks/useJobs'
 import { useCreateSchedule } from '@/api/hooks/useSchedules'
 import { useFableBuilderStore } from '@/features/fable-builder/stores/fableBuilderStore'
@@ -129,7 +132,16 @@ function SubmitRunForm({
   )
 
   const [mode, setMode] = useState<SubmitMode>(initialMode)
-  const [name, setName] = useState(() => fableData?.display_name || '')
+  // Every run of a schedule carries its name, so that one has no date in it.
+  const defaultName = (forMode: SubmitMode) => {
+    const saved = fableData?.display_name || ''
+    return forMode === 'schedule' ? withoutTimestamp(saved) : saved
+  }
+  const [name, setName] = useState(() => defaultName(initialMode))
+  const switchMode = (next: SubmitMode) => {
+    if (name === defaultName(mode)) setName(defaultName(next))
+    setMode(next)
+  }
   const [description, setDescription] = useState(
     () => fableData?.display_description || '',
   )
@@ -201,7 +213,7 @@ function SubmitRunForm({
     setError(null)
 
     try {
-      await createSchedule.mutateAsync({
+      const created = await createSchedule.mutateAsync({
         fable,
         name: name.trim(),
         description: description.trim(),
@@ -219,7 +231,10 @@ function SubmitRunForm({
       markSubmitted()
 
       onOpenChange(false)
-      navigate({ to: '/schedules' })
+      navigate({
+        to: '/schedules/$scheduleId',
+        params: { scheduleId: created.experiment_id },
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -251,7 +266,7 @@ function SubmitRunForm({
         <div className="flex gap-1 rounded-md bg-muted p-1">
           <button
             type="button"
-            onClick={() => setMode('run')}
+            onClick={() => switchMode('run')}
             className={cn(
               'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
               mode === 'run'
@@ -264,9 +279,7 @@ function SubmitRunForm({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setMode('schedule')
-            }}
+            onClick={() => switchMode('schedule')}
             className={cn(
               'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
               mode === 'schedule'

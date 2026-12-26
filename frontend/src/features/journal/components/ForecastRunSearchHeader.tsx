@@ -11,8 +11,10 @@
 /** The shared journal header: title + flow toggle, status tabs, group-by, search. */
 
 import { useTranslation } from 'react-i18next'
+import type { ReactNode } from 'react'
 import type { RunFilter } from '@/features/journal/types'
 import type { GroupBy } from '@/features/journal/grouping/group-runs'
+import { GROUP_BY_OPTIONS } from '@/features/journal/grouping/group-runs'
 import { FacetSearchBar } from '@/features/journal/facets/FacetSearchBar'
 import { GroupBySelect } from '@/features/journal/grouping/GroupBySelect'
 import { useUiStore } from '@/stores/uiStore'
@@ -26,13 +28,18 @@ interface ForecastRunSearchHeaderProps {
   title?: string
   /** Per-filter counts shown beside the labels. */
   counts?: Partial<Record<RunFilter, number>>
+  /** Keeps the buttons in place when smaller counts come in. */
+  countDigits?: number
   query: string
   onQueryChange: (query: string) => void
   activeFilter: RunFilter
   onFilterChange: (filter: RunFilter) => void
   filters: ReadonlyArray<RunFilter>
+  /** Further filter in front of the group-by control. */
+  extraFilter?: ReactNode
   /** Omit `groupBy`/`onGroupByChange` to hide the group-by control. */
   groupBy?: GroupBy
+  groupByOptions?: ReadonlyArray<GroupBy>
   onGroupByChange?: (groupBy: GroupBy) => void
 }
 
@@ -44,7 +51,10 @@ export function ForecastRunSearchHeader({
   onFilterChange,
   filters,
   counts,
+  countDigits = 1,
+  extraFilter,
   groupBy,
+  groupByOptions = GROUP_BY_OPTIONS,
   onGroupByChange,
 }: ForecastRunSearchHeaderProps) {
   const { t } = useTranslation('journal')
@@ -81,6 +91,7 @@ export function ForecastRunSearchHeader({
           }}
           variant="outline"
           size="sm"
+          className="max-w-full max-sm:overflow-x-auto"
           aria-label={t('filters.label')}
         >
           {filters.map((filter) => {
@@ -97,7 +108,8 @@ export function ForecastRunSearchHeader({
                 {count !== undefined && (
                   <span
                     aria-hidden
-                    className="font-mono text-xs text-muted-foreground tabular-nums"
+                    className="text-right font-mono text-xs text-muted-foreground tabular-nums"
+                    style={{ minWidth: `${countDigits}ch` }}
                   >
                     {count}
                   </span>
@@ -107,9 +119,15 @@ export function ForecastRunSearchHeader({
           })}
         </ToggleGroup>
 
+        {extraFilter}
+
         {groupBy !== undefined && onGroupByChange && (
           <div className="hidden lg:flex">
-            <GroupBySelect value={groupBy} onChange={onGroupByChange} />
+            <GroupBySelect
+              value={groupBy}
+              options={groupByOptions}
+              onChange={onGroupByChange}
+            />
           </div>
         )}
       </div>

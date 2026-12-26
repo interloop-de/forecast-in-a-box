@@ -310,6 +310,44 @@
   }
 }
 
+/* Marks a value that was just replaced. */
+@keyframes value-changed {
+  from {
+    background-color: color-mix(in oklch, var(--primary) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+/* A soft light that moves up through the mark of a run in progress. */
+@keyframes run-mark-light {
+  from {
+    transform: translateY(170%);
+  }
+  to {
+    transform: translateY(-110%);
+  }
+}
+.run-mark-working {
+  position: relative;
+  overflow: hidden;
+}
+.run-mark-working::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 60%;
+  background: linear-gradient(
+    transparent,
+    rgb(255 255 255 / 0.65),
+    transparent
+  );
+  /* Out of sight when motion is reduced. */
+  transform: translateY(-110%);
+  animation: run-mark-light 2.4s linear infinite;
+}
+
 /* Skeleton pulse for "currently processing" — a touch more pronounced than
  * Tailwind's default `animate-pulse` (1 → 0.5 @ 2s). */
 @keyframes pulse-strong {

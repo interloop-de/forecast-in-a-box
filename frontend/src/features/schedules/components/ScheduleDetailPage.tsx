@@ -17,36 +17,52 @@ import { useCallback, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import {
   ArrowLeft,
-  Calendar,
   ChevronLeft,
   ChevronRight,
-  Clock,
+  Columns2,
   Pencil,
-  User,
+  Trash2,
+  Workflow,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from '@tanstack/react-router'
+import { useQueries } from '@tanstack/react-query'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import type { ForecastRunViewModel, RunFilter } from '@/features/journal/types'
 import type { GroupBy } from '@/features/journal/grouping/group-runs'
 import { formatInZone } from '@/lib/datetime'
-import { showToast } from '@/lib/toast'
 import { CompareSelectionBar } from '@/features/journal/components/CompareSelectionBar'
+import { COMPARED_RUNS } from '@/features/executions/utils/run-comparison'
 import { useRunSelection } from '@/features/journal/hooks/useRunSelection'
-import { useBlockCatalogue, useFableRetrieve } from '@/api/hooks/useFable'
 import {
-  useSchedule,
-  useScheduleNextRun,
-  useScheduleRuns,
-  useServerTime,
-  useUpdateSchedule,
-} from '@/api/hooks/useSchedules'
+  fableRetrieveQueryOptions,
+  useBlockCatalogue,
+} from '@/api/hooks/useFable'
+import { useScheduleNextRun, useServerTime } from '@/api/hooks/useSchedules'
 import {
   cronToHumanReadable,
   formatLocalDateTime,
 } from '@/features/schedules/utils/cron'
+import { ConfirmDeleteScheduleDialog } from '@/features/schedules/components/ConfirmDeleteScheduleDialog'
 import { EditScheduleDialog } from '@/features/schedules/components/EditScheduleDialog'
+import { TryVariationMenu } from '@/features/schedules/components/TryVariationMenu'
+import { TriggerSign } from '@/features/schedules/components/TriggerSign'
+import { triggerOfSchedule } from '@/features/schedules/utils/trigger'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { EnabledSwitch } from '@/features/schedules/components/EnabledSwitch'
+import {
+  ALL_RUNS,
+  useGroupRuns,
+  useScheduleGroups,
+} from '@/features/schedules/hooks/useScheduleGroups'
+import { RunHistory } from '@/features/schedules/components/RunHistory'
+import {
+  findGroup,
+  groupMembers,
+  scheduleName,
+  scheduleTiming,
+  workflowSearch,
+} from '@/features/schedules/utils/schedule-groups'
 import { RunCanvas } from '@/features/executions/components/RunCanvas'
-import { StatCard } from '@/features/dashboard/components/StatCard'
 import { scheduleRunToViewModel } from '@/features/journal/adapters'
 import {
   filterRuns,
@@ -57,16 +73,23 @@ import { addToken, parseQuery } from '@/features/journal/facets/parse-query'
 import { ForecastRunList } from '@/features/journal/components/ForecastRunList'
 import { ForecastRunSearchHeader } from '@/features/journal/components/ForecastRunSearchHeader'
 import { useRunFavourites } from '@/features/journal/hooks/useRunFavourites'
+import { ErrorPanel } from '@/components/common/ErrorPanel'
+import { LockedButton } from '@/components/common/LockedButton'
 import { LoadingSpinner } from '@/components/common/LoadingSpinner'
 import { H1, P } from '@/components/base/typography'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
+import { Card } from '@/components/ui/card'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { PAGE_WIDTH_CLASS } from '@/lib/page-width'
 
 const PAGE_SIZE = 10
-/** The schedule runs endpoint has no filters: load them all, filter and page here. */
-const ALL_RUNS = 1000
+/** One schedule, so neither by schedule nor by its tags. */
+const GROUP_OPTIONS: ReadonlyArray<GroupBy> = ['date', 'none']
 
 const SCHEDULE_RUN_FILTERS: ReadonlyArray<RunFilter> = [
   'all',
@@ -87,14 +110,24 @@ export function ScheduleDetailPage() {
   const [runQuery, setRunQuery] = useState('')
   const [runGroupBy, setRunGroupBy] = useState<GroupBy>('date')
   const [editScheduleOpen, setEditScheduleOpen] = useState(false)
-  const selection = useRunSelection(2)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const navigate = useNavigate()
+  const selection = useRunSelection(COMPARED_RUNS)
 
-  const { data: schedule, isLoading, isError } = useSchedule(scheduleId)
-  const { data: nextRun } = useScheduleNextRun(scheduleId)
-  const { data: runsData } = useScheduleRuns(scheduleId, 1, ALL_RUNS)
-  const updateSchedule = useUpdateSchedule()
+  const { groups, isPending: groupsPending, error } = useScheduleGroups()
+  const group = findGroup(groups, scheduleId)
+  const members = group ? groupMembers(group) : []
+  const history = useGroupRuns(group, ALL_RUNS)
+  const { data: nextRun } = useScheduleNextRun(
+    group?.current.enabled ? group.current.experiment_id : undefined,
+  )
   const { data: catalogue } = useBlockCatalogue()
-  const { data: blueprint } = useFableRetrieve(schedule?.blueprint_id)
+  // One workflow per member: earlier runs keep the one they ran with.
+  const workflows = useQueries({
+    queries: members.map((member) =>
+      fableRetrieveQueryOptions(member.blueprint_id, member.blueprint_version),
+    ),
+  })
   const { serverTimeToLocal, timeZone } = useServerTime()
   const { isBookmarked, toggleBookmark } = useRunFavourites()
 
@@ -111,7 +144,7 @@ export function ScheduleDetailPage() {
     [serverTimeToLocal, timeZone],
   )
 
-  if (isLoading) {
+  if (groupsPending) {
     return (
       <div className={containerClass}>
         <div className="flex justify-center py-12">
@@ -121,43 +154,30 @@ export function ScheduleDetailPage() {
     )
   }
 
-  if (isError || !schedule) {
+  if (!group) {
     return (
       <div className={containerClass}>
-        <P className="text-danger">{t('errors.scheduleNotFound')}</P>
+        {error ? (
+          <ErrorPanel
+            message={t('errors.scheduleNotLoaded', { message: error.message })}
+          />
+        ) : (
+          <P className="text-danger">{t('errors.scheduleNotFound')}</P>
+        )}
       </div>
     )
   }
 
-  const displayName =
-    schedule.display_name ||
-    `${t('detail.untitledSchedule')} ${scheduleId.slice(0, 8)}`
+  const schedule = group.current
+  const name = scheduleName(schedule)
+  const blueprint = workflows[0].data
 
-  const cronDescription = schedule.cron_expr
-    ? cronToHumanReadable(schedule.cron_expr, timeZone)
-    : null
-
-  async function handleToggleEnabled(newEnabled?: boolean) {
-    newEnabled = newEnabled ?? !schedule!.enabled
-    try {
-      await updateSchedule.mutateAsync({
-        experimentId: scheduleId,
-        version: schedule!.experiment_version,
-        update: { enabled: newEnabled },
-      })
-      showToast.success(
-        newEnabled ? t('actions.enableSuccess') : t('actions.disableSuccess'),
-      )
-    } catch {
-      // Error handled by mutation
-    }
-  }
-
-  const runViewModels = (runsData?.runs ?? []).map((run) =>
+  const runViewModels = [...history.runs].reverse().map((run) =>
     scheduleRunToViewModel({
       run,
-      blueprintId: schedule.blueprint_id,
-      blueprint,
+      blueprintId: run.schedule.blueprint_id,
+      blueprintVersion: run.schedule.blueprint_version,
+      blueprint: workflows[members.indexOf(run.schedule)]?.data,
       catalogue,
       isBookmarked: isBookmarked(run.run_id),
     }),
@@ -168,6 +188,8 @@ export function ScheduleDetailPage() {
     parseQuery(runQuery),
     displayDateFor,
   )
+  const completed = history.runs.filter((run) => run.status === 'completed')
+  const newest = completed.at(-1)
   const pagedRuns = pageSlice(filteredRuns, runsPage, PAGE_SIZE)
   const totalRunPages = pagedRuns.totalPages
   const toggleSelect = (runId: string) => {
@@ -192,91 +214,169 @@ export function ScheduleDetailPage() {
         {t('detail.backLink')}
       </Button>
 
-      <div>
-        <div className="flex items-center gap-2">
-          <H1 className="text-2xl">{displayName}</H1>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={() => setEditScheduleOpen(true)}
-            aria-label={t('actions.editSchedule')}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-        {cronDescription && (
-          <P className="text-sm text-muted-foreground">{cronDescription}</P>
-        )}
-      </div>
-
-      {/* Info cards */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatCard
-          label={t('detail.status')}
-          icon={
-            <Switch
-              checked={schedule.enabled}
-              onCheckedChange={(checked) => handleToggleEnabled(checked)}
-              aria-label={
-                schedule.enabled ? t('actions.disable') : t('actions.enable')
-              }
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-3">
+            <TriggerSign
+              trigger={triggerOfSchedule(schedule)}
+              className="size-6"
             />
-          }
-          value={
-            <span className="text-lg font-semibold">
+            <H1 className="min-w-0 text-2xl wrap-anywhere">{name}</H1>
+            <EnabledSwitch schedule={schedule} />
+            <span className="text-sm text-muted-foreground">
               {schedule.enabled ? t('detail.enabled') : t('detail.disabled')}
             </span>
-          }
-        />
-        <StatCard
-          label={t('detail.createdAt')}
-          icon={<Clock className="h-4 w-4" />}
-          value={
-            <span className="text-lg font-semibold">
-              {formatDistanceToNow(serverTimeToLocal(schedule.created_at), {
-                addSuffix: true,
-              })}
-            </span>
-          }
-        />
-        <StatCard
-          label={t('detail.nextRun')}
-          icon={<Calendar className="h-4 w-4" />}
-          value={
-            nextRunDate ? (
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-lg font-semibold">
-                  {formatLocalDateTime(nextRunDate, timeZone)}
+          </div>
+          <P className="text-sm tabular-nums">
+            {cronToHumanReadable(schedule.cron_expr, timeZone)}
+            {nextRunDate && (
+              <>
+                {' · '}
+                {t('detail.nextAt', {
+                  time: formatLocalDateTime(nextRunDate, timeZone),
+                })}{' '}
+                <span className="text-muted-foreground">
+                  ({formatDistanceToNow(nextRunDate, { addSuffix: true })})
                 </span>
-                <span className="text-sm font-normal text-muted-foreground">
-                  {formatDistanceToNow(nextRunDate, { addSuffix: true })}
-                </span>
-              </span>
+              </>
+            )}
+          </P>
+          {schedule.display_description && (
+            <P className="text-sm text-muted-foreground">
+              {schedule.display_description}
+            </P>
+          )}
+          <P className="text-sm text-muted-foreground tabular-nums">
+            {t('detail.created', {
+              // The first of the schedules it took over from counts.
+              date: formatInZone(
+                serverTimeToLocal(members[members.length - 1].created_at),
+                timeZone,
+                'yyyy-MM-dd',
+              ),
+              user: schedule.created_by,
+            })}
+          </P>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonGroup>
+            <Button
+              className="gap-1.5"
+              nativeButton={false}
+              render={
+                <Link to="/configure" search={workflowSearch(schedule)} />
+              }
+            >
+              <Workflow className="h-4 w-4" />
+              {t('actions.editWorkflow')}
+            </Button>
+            <TryVariationMenu
+              onSelect={() =>
+                void navigate({
+                  to: '/configure',
+                  search: { ...workflowSearch(schedule), schedule: undefined },
+                })
+              }
+            />
+          </ButtonGroup>
+          <Button
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setEditScheduleOpen(true)}
+          >
+            <Pencil className="h-4 w-4" />
+            {t('actions.editSettings')}
+          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={t('actions.delete')}
+                  onClick={() => setDeleteOpen(true)}
+                />
+              }
+            >
+              <Trash2 className="h-4 w-4" />
+            </TooltipTrigger>
+            <TooltipContent>{t('actions.delete')}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      <Card className="gap-2 p-6">
+        <RunHistory
+          group={group}
+          actions={
+            newest && completed.length >= COMPARED_RUNS ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/execute/$jobId"
+                          params={{ jobId: newest.run_id }}
+                          search={{ panel: 'compare' }}
+                        />
+                      }
+                    />
+                  }
+                >
+                  <Columns2 className="h-4 w-4" />
+                  {t('detail.compareRuns')}
+                </TooltipTrigger>
+                <TooltipContent>{t('detail.compareRunsHint')}</TooltipContent>
+              </Tooltip>
             ) : (
-              <span className="text-lg font-semibold">-</span>
+              <LockedButton
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                reason={t(
+                  history.isPending
+                    ? 'executions:compareRuns.loading'
+                    : 'detail.compareNeedsTwo',
+                )}
+              >
+                <Columns2 className="h-4 w-4" />
+                {t('detail.compareRuns')}
+              </LockedButton>
             )
           }
         />
-        <StatCard
-          label={t('detail.createdBy')}
-          icon={<User className="h-4 w-4" />}
-          value={
-            <span className="text-lg font-semibold">{schedule.created_by}</span>
-          }
-        />
-      </div>
+      </Card>
 
       {/* Configuration overview */}
       {blueprint && catalogue && (
-        <RunCanvas fable={blueprint.builder} catalogue={catalogue} />
+        // On wide screens the canvas fills its parent, which needs a height.
+        <div className="flex flex-col min-[1280px]:h-80">
+          <RunCanvas
+            fable={blueprint.builder}
+            catalogue={catalogue}
+            schedule={{
+              label: scheduleTiming(schedule, timeZone),
+              isEnabled: schedule.enabled,
+              hint: t('actions.editSettings'),
+              onOpen: () => setEditScheduleOpen(true),
+            }}
+          />
+        </div>
       )}
 
       {/* Runs — rendered through the shared Forecast Journal */}
       <ForecastRunList
         runs={pagedRuns.items}
         groupBy={runGroupBy}
-        emptyText={t('detail.noRuns')}
+        inSchedule
+        emptyText={
+          history.isError ? t('errors.runsNotLoaded') : t('detail.noRuns')
+        }
         onToggleBookmark={toggleBookmark}
         onAddFacet={(token) => setRunQuery((prev) => addToken(prev, token))}
         selectedIds={selection.selectedIds}
@@ -302,6 +402,7 @@ export function ScheduleDetailPage() {
                 runFilter,
               )}
               groupBy={runGroupBy}
+              groupByOptions={GROUP_OPTIONS}
               onGroupByChange={setRunGroupBy}
             />
             <CompareSelectionBar
@@ -344,14 +445,17 @@ export function ScheduleDetailPage() {
         }
       />
 
-      {/* Edit Schedule Dialog */}
       <EditScheduleDialog
-        experimentId={scheduleId}
-        version={schedule.experiment_version}
-        cronExpr={schedule.cron_expr}
-        maxDelayHours={schedule.max_acceptable_delay_hours}
+        schedule={schedule}
         open={editScheduleOpen}
         onOpenChange={setEditScheduleOpen}
+      />
+      <ConfirmDeleteScheduleDialog
+        group={group}
+        name={name}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        onDeleted={() => void navigate({ to: '/schedules' })}
       />
     </div>
   )

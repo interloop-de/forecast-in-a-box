@@ -13,6 +13,7 @@
  * API: rendering, status filtering, search, per-run status links.
  */
 
+import { HttpResponse, http } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { render } from 'vitest-browser-react'
@@ -31,13 +32,22 @@ import {
   injectMockExecution,
   resetJobsState,
   secondGribRunExecution,
+  splitPlotExecution,
 } from '@tests/../mocks/data/job.data'
 import { resetLensState } from '@tests/../mocks/data/lens.data'
+import {
+  mockSchedule,
+  mockScheduleRun,
+  serveSchedules,
+} from '@tests/utils/schedule-mocks'
+import { worker } from '@tests/test-extend'
 import type { AuthContextValue } from '@/features/auth/AuthContext'
 import { AuthContext } from '@/features/auth/AuthContext'
+import { API_ENDPOINTS } from '@/api/endpoints'
 import { RUN_WINDOW } from '@/api/hooks/useJobStatusCounts'
 import { RunListPage } from '@/features/executions/components/RunListPage'
 import i18n from '@/lib/i18n'
+import { useUiStore } from '@/stores/uiStore'
 
 vi.mock('@/hooks/useMedia', () => ({
   useMedia: () => true,
@@ -57,10 +67,11 @@ const searchSchema = z.object({
   status: z
     .enum(['all', 'submitted', 'running', 'completed', 'failed', 'bookmarked'])
     .optional(),
+  trigger: z.enum(['schedule', 'single']).optional(),
   group: z.enum(['none', 'date', 'schedule', 'tag']).optional(),
 })
 
-function renderJobList() {
+async function renderJobList(search = '') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -96,16 +107,17 @@ function renderJobList() {
   ])
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ['/execute'] }),
+    history: createMemoryHistory({ initialEntries: [`/execute${search}`] }),
   })
 
-  return render(
+  const screen = await render(
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <RouterProvider router={router} />
       </I18nextProvider>
     </QueryClientProvider>,
   )
+  return Object.assign(screen, { router })
 }
 
 // Run-id chips truncate to runId.slice(0, 12) + "...", e.g. job-completed-001 → #job-complete...
@@ -190,6 +202,29 @@ describe('RunListPage Integration', () => {
   })
 
   describe('status links', () => {
+    it('shows the attempts of a restarted run as links to them', async () => {
+      injectMockExecution({ ...splitPlotExecution, attempt_count: 7 })
+      const { router, ...screen } = await renderJobList()
+      const row = screen.getByTestId(`run-row-${splitPlotExecution.run_id}`)
+      const chips = row.getByRole('group', { name: 'Attempts' })
+      await expect.poll(() => chips.getByRole('link').elements().length).toBe(5)
+      await expect.element(chips.getByText('+2')).toBeInTheDocument()
+      const path = `/execute/${splitPlotExecution.run_id}`
+      await expect
+        .element(chips.getByRole('link', { name: 'Show attempt 6' }))
+        .toHaveAttribute('href', `${path}?attempt=6`)
+      // The latest attempt is what the plain address shows.
+      await expect
+        .element(chips.getByRole('link', { name: 'Show attempt 7' }))
+        .toHaveAttribute('href', path)
+
+      await row.getByRole('button', { name: /^7 attempts/ }).click()
+      await screen.getByRole('link', { name: /^Attempt 1 / }).click()
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ attempt: 1 })
+    })
+
     it('links completed runs to their results', async () => {
       const screen = await renderJobList()
       await expect.element(screen.getByText('View results')).toBeVisible()
@@ -311,6 +346,151 @@ describe('RunListPage Integration', () => {
       await expect
         .element(screen.getByRole('button', { name: 'Compare selected' }))
         .toBeEnabled()
+      const row11 = screen.getByTestId('run-row-job-completed-extra-11')
+      // A comparison takes two runs.
+      await expect
+        .element(row11.getByRole('checkbox'))
+        .toHaveAttribute('aria-disabled', 'true')
+    })
+  })
+
+  describe('runs of a schedule', () => {
+    const serve = (count: number) => {
+      const ids = Array.from({ length: count }, (_, i) => `daily-${i + 1}`)
+      ids.forEach((run_id, i) =>
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id,
+          blueprint_id: 'def-scheduled',
+          status: i === 1 ? 'failed' : 'completed',
+        }),
+      )
+      serveSchedules([mockSchedule('Daily', 'def-scheduled')], {
+        Daily: ids.map((id, i) =>
+          mockScheduleRun(id, String(i + 1).padStart(2, '0')),
+        ),
+      })
+    }
+    beforeEach(() => useUiStore.getState().reset())
+
+    it('say how many the row leaves out, and show all once it is open', async () => {
+      serve(20)
+      const screen = await renderJobList()
+      const row = screen.getByTestId('schedule-row-Daily')
+      const last = row.getByRole('group', { name: 'Last runs' })
+      await expect.element(last.getByText('+6')).toBeVisible()
+
+      await row.getByRole('button', { name: 'Show 20 runs of Daily' }).click()
+      await expect
+        .element(row.getByRole('heading', { name: 'Run history' }))
+        .toBeVisible()
+      await expect
+        .element(row.getByRole('button', { name: 'All runs' }))
+        .toHaveAttribute('aria-pressed', 'true')
+      const marks = row.getByRole('link', { name: /^2026-12-\d\d 06:00/ })
+      // The marks of the closed row stay in place, unseen.
+      await expect.poll(() => marks.elements().length).toBe(20 + 14)
+    })
+
+    it('fold into one row that opens to list them', async () => {
+      serve(12)
+      const screen = await renderJobList()
+      const row = screen.getByTestId('schedule-row-Daily')
+      await expect.element(row).toBeVisible()
+      await expect
+        .element(screen.getByTestId('run-row-job-completed-001'))
+        .toBeVisible()
+      const runs = row.getByTestId(/^run-row-/)
+      expect(runs.elements()).toHaveLength(0)
+
+      await row.getByRole('button', { name: 'Show 12 runs of Daily' }).click()
+      await expect.poll(() => runs.elements().length).toBe(10)
+      await row.getByRole('button', { name: 'Show 2 more' }).click()
+      await expect.poll(() => runs.elements().length).toBe(12)
+      await row.getByRole('button', { name: 'Hide 12 runs of Daily' }).click()
+      await expect.poll(() => runs.elements().length).toBe(0)
+    })
+
+    it('are listed right away when the list is filtered', async () => {
+      serve(3)
+      const screen = await renderJobList('?status=failed')
+      const row = screen.getByTestId('schedule-row-Daily')
+      await expect.element(row.getByTestId('run-row-daily-2')).toBeVisible()
+      expect(row.getByTestId(/^run-row-/).elements()).toHaveLength(1)
+      await expect
+        .element(row.getByRole('button', { name: 'Hide 1 run of Daily' }))
+        .toBeVisible()
+    })
+
+    it('show the timing of their schedule, other runs that they are single', async () => {
+      serve(1)
+      const screen = await renderJobList('?group=date')
+      const scheduled = screen.getByTestId('run-row-daily-1')
+      await expect
+        .element(scheduled.getByRole('img', { name: 'Schedule' }))
+        .toBeInTheDocument()
+      const single = screen.getByTestId('run-row-job-completed-001')
+      await expect
+        .element(single.getByRole('img', { name: 'Single run' }))
+        .toBeInTheDocument()
+      await expect
+        .element(single.getByText('Single run', { exact: true }))
+        .toBeVisible()
+
+      await scheduled
+        .getByRole('button', { name: 'Every day at 06:00 UTC' })
+        .click()
+      await expect.element(single).not.toBeInTheDocument()
+      await expect.element(scheduled).toBeVisible()
+    })
+
+    it('and single runs can be shown on their own', async () => {
+      serve(3)
+      const screen = await renderJobList()
+      const scheduled = screen.getByTestId('schedule-row-Daily')
+      const single = screen.getByTestId('run-row-job-completed-001')
+      const all = screen.getByRole('button', { name: /^All \d|^All$/ })
+      await expect.element(single).toBeVisible()
+
+      await screen.getByRole('button', { name: 'Scheduled' }).click()
+      await expect.element(single).not.toBeInTheDocument()
+      await expect.element(scheduled).toBeVisible()
+      // Still folded, and the status counts follow.
+      expect(scheduled.getByTestId(/^run-row-/).elements()).toHaveLength(0)
+      await expect.element(all).toHaveTextContent('All3')
+      expect(screen.router.state.location.search).toEqual({
+        trigger: 'schedule',
+      })
+
+      await screen.getByRole('button', { name: 'Single', exact: true }).click()
+      await expect.element(scheduled).not.toBeInTheDocument()
+      await expect.element(single).toBeVisible()
+    })
+
+    it('have no sign while the schedules are unknown', async () => {
+      serve(1)
+      worker.use(
+        http.get(API_ENDPOINTS.schedule.list, () =>
+          HttpResponse.json({ detail: 'broken' }, { status: 400 }),
+        ),
+      )
+      const screen = await renderJobList('?group=date')
+      const row = screen.getByTestId('run-row-job-completed-001')
+      await expect.element(row).toBeVisible()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(row.getByRole('img', { name: 'Single run' }).query()).toBeNull()
+      await expect
+        .element(screen.getByRole('button', { name: 'Scheduled' }))
+        .toBeDisabled()
+    })
+
+    it('are listed one by one when grouped by date', async () => {
+      serve(3)
+      const screen = await renderJobList('?group=date')
+      await expect.element(screen.getByTestId('run-row-daily-1')).toBeVisible()
+      expect(screen.getByTestId('schedule-row-Daily').elements()).toHaveLength(
+        0,
+      )
     })
   })
 })

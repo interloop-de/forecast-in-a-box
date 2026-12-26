@@ -11,6 +11,7 @@
 import { useMemo } from 'react'
 import {
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -118,10 +119,10 @@ function retryRetrieve(failureCount: number, error: Error): boolean {
  * Retrieve a fable's builder. Shares one query (and one network request) with
  * useFableRetrieve via a common query key + `select`.
  */
-export function useFable(fableId: string | null | undefined) {
+export function useFable(fableId: string | null | undefined, version?: number) {
   return useQuery<FableRetrieveResponse, Error, FableBuilderV1>({
-    queryKey: fableRetrieveKey(fableId),
-    queryFn: () => retrieveFable(fableId!),
+    queryKey: fableRetrieveKey(fableId, version),
+    queryFn: () => retrieveFable(fableId!, version),
     select: (response) => response.builder,
     enabled: !!fableId,
     staleTime: Infinity,
@@ -130,16 +131,53 @@ export function useFable(fableId: string | null | undefined) {
 }
 
 /** Blueprint at `version`, else latest. */
+export function fableRetrieveQueryOptions(fableId: string, version?: number) {
+  return queryOptions({
+    queryKey: fableRetrieveKey(fableId, version),
+    queryFn: () => retrieveFable(fableId, version),
+    staleTime: Infinity,
+    retry: retryRetrieve,
+  })
+}
+
 export function useFableRetrieve(
   fableId: string | null | undefined,
   version?: number,
 ) {
-  return useQuery<FableRetrieveResponse>({
-    queryKey: fableRetrieveKey(fableId, version),
-    queryFn: () => retrieveFable(fableId!, version),
+  return useQuery({
+    ...fableRetrieveQueryOptions(fableId ?? '', version),
     enabled: !!fableId,
+  })
+}
+
+/** Generations of a workflow that are looked up. */
+const MAX_LINEAGE = 10
+
+/** Ids of a workflow and of those it was made from, nearest first. */
+export function useFableLineage(fableId: string | null) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: [...fableKeys.detail(fableId ?? ''), 'lineage'],
+    queryFn: async () => {
+      const ids: Array<string> = []
+      let next = fableId
+      while (next && !ids.includes(next) && ids.length < MAX_LINEAGE) {
+        ids.push(next)
+        const blueprint = await queryClient
+          .query(fableRetrieveQueryOptions(next))
+          .catch((error: unknown) => {
+            // A deleted ancestor ends the line.
+            if (error instanceof ApiClientError && error.status === 404) {
+              return null
+            }
+            throw error
+          })
+        next = blueprint?.parent_id ?? null
+      }
+      return ids
+    },
+    enabled: fableId !== null,
     staleTime: Infinity,
-    retry: retryRetrieve,
   })
 }
 

@@ -49,6 +49,7 @@ export function benchSnapshot(): FableDraft {
     fable: state.fable,
     fableId: state.fableId,
     forkParentId: state.forkParentId,
+    scheduleId: state.scheduleId,
     fableName: state.fableName,
     fableVersion: state.fableVersion,
     savedAt: Date.now(),

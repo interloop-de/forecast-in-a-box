@@ -6,8 +6,14 @@
   },
   "detail": {
     "backLink": "Schedules",
+    "compareRuns": "Compare runs",
+    "compareRunsHint": "Opens the newest completed run, where you pick one to compare it with",
+    "compareNeedsTwo": "Two completed runs are needed to compare",
+    "created": "Created {{date}} by {{user}}",
+    "nextAt": "next {{time}}",
+    "history": "Run history",
     "timingDisabled": "{{timing}} · disabled",
-    "untitledSchedule": "Untitled schedule",
+    "untitledSchedule": "Untitled schedule {{id}}",
     "enabled": "Enabled",
     "disabled": "Disabled",
     "updatedAt": "Last updated",
@@ -21,11 +27,7 @@
     "jobId": "Run ID",
     "attempts": "Attempts",
     "rerun": "Re-run",
-    "configuration": "Workflow",
-    "createdBy": "Created by",
-    "createdAt": "Created",
-    "nextRun": "Next run",
-    "status": "Status"
+    "configuration": "Workflow"
   },
   "filter": {
     "all": "All",
@@ -42,30 +44,114 @@
     "rerunSuccess": "Run re-triggered successfully",
     "enableSuccess": "Schedule enabled",
     "disableSuccess": "Schedule disabled",
+    "editSettings": "Edit settings",
+    "editWorkflow": "Edit workflow",
     "delete": "Delete schedule",
-    "editSchedule": "Edit schedule",
-    "scheduleUpdated": "Schedule updated successfully"
+    "more": "More actions for {{name}}",
+    "settingsSaved": "Schedule settings saved",
+    "workflowApplied": "Workflow applied to schedule",
+    "workflowUnchanged": "The schedule already runs this workflow. Settings saved."
+  },
+  "variation": {
+    "more": "More ways to use this workflow",
+    "try": "Try a variation",
+    "hint": "Opens the workflow for a single run. The schedule stays as it is."
+  },
+  "edit": {
+    "title": "Schedule settings",
+    "titleWorkflow": "Apply workflow to schedule",
+    "settingsEffect": "The workflow stays the same.",
+    "workflowEffect": "The next runs of {{name}} use the workflow as it is now in the builder. Earlier runs keep theirs.",
+    "workflowEffectDisabled": "Once enabled, {{name}} runs the workflow as it is now in the builder. Earlier runs keep theirs.",
+    "settings": "Schedule settings",
+    "enabled": "Enabled",
+    "enabledHint": "A disabled schedule starts no new runs.",
+    "submit": "Save settings",
+    "close": "Close",
+    "submitWorkflow": "Apply to schedule",
+    "othersSettings": "This schedule belongs to someone else. Only its owner can change the name, the description and the tags.",
+    "othersWorkflow": "{{name}} belongs to someone else. Only its owner can apply a workflow to it.",
+    "unknownSettings": "The page could not check whether this schedule is yours, so the name, the description and the tags cannot be changed. Reload the page to try again.",
+    "unknownWorkflow": "The page could not check whether {{name}} is yours, so no workflow can be applied to it. Reload the page to try again.",
+    "notOwner": "Only the owner of this schedule can change its name, description, tags and workflow.",
+    "nextRunSkipped": "The next run may be skipped",
+    "nextRunSkippedHint": "The change was saved, but the run due in the next minutes could not be planned. The runs after it are not affected.",
+    "outdated": "This schedule was changed in the meantime, so nothing was saved. Close this dialog and open it again to start from the current settings.",
+    "unfinished": "The change could not be completed or undone. Both the old and the new schedule may be active now. Check the list of schedules and delete the one you do not need.",
+    "failed": "The schedule was not changed"
+  },
+  "delete": {
+    "title": "Delete schedule {{name}}?",
+    "description": "It will not run again. The runs it has started stay in the run list.",
+    "earlier_one": "{{count}} earlier version of it is deleted too.",
+    "earlier_other": "{{count}} earlier versions of it are deleted too.",
+    "cancel": "Cancel",
+    "confirm": "Delete schedule",
+    "done": "Schedule deleted",
+    "failed": "The schedule could not be deleted"
   },
   "empty": {
+    "noMatch": "No matching schedules",
+    "noMatchDescription": "Change the search or the filter to see others.",
     "title": "No schedules yet",
     "description": "You haven't scheduled a workflow yet. In Configure, open the menu next to Run Once and choose Run on Schedule."
   },
   "list": {
     "loading": "Loading schedules...",
-    "nextRun": "next {{when}}"
+    "nextRun": "next {{when}}",
+    "lastRuns": "Last runs"
   },
   "errors": {
-    "scheduleNotFound": "Schedule not found"
+    "scheduleNotFound": "Schedule not found",
+    "scheduleNotLoaded": "The schedule could not be loaded: {{message}}",
+    "runsNotLoaded": "The runs could not be loaded"
   },
   "pagination": {
     "previous": "Previous",
     "next": "Next",
     "page": "Page {{current}} of {{total}}"
   },
+  "changes": {
+    "title": "Workflow changed",
+    "value": "{{name}}: {{from}} → {{to}}",
+    "empty": "empty",
+    "itemAdded": "{{name}}: {{item}} added",
+    "itemRemoved": "{{name}}: {{item}} removed",
+    "added": "{{block}} added",
+    "removed": "{{block}} removed",
+    "connection": "{{block}}: other input",
+    "environment": "Run environment changed",
+    "more_one": "and {{count}} more change",
+    "more_other": "and {{count}} more changes"
+  },
+  "lane": {
+    "range": "Time range",
+    "hours": "{{count}} hours",
+    "days": "{{count}} days",
+    "next": "Next run",
+    "planned": "Planned run",
+    "notLoaded": "Older runs are listed on the schedule's page",
+    "all": "All runs",
+    "last": "Last {{shown}} runs",
+    "windowCapped": "The {{shown}} most recent of {{total}} runs. Older runs are not loaded.",
+    "zoom": "click to look closer"
+  },
+  "sign": {
+    "schedule": "Schedule",
+    "scheduleOff": "Disabled schedule",
+    "single": "Single run",
+    "scheduled": "Scheduled"
+  },
   "trigger": {
     "cron": "Cron",
     "rerun": "Re-run",
     "cron_skipped": "Skipped",
     "event": "Event"
+  },
+  "more": {
+    "earlier_one": "{{count}} earlier run",
+    "earlier_other": "{{count}} earlier runs",
+    "later_one": "{{count}} later run",
+    "later_other": "{{count}} later runs"
   }
 }

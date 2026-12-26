@@ -16,6 +16,10 @@ import { builderSessionKey } from '@/features/fable-builder/utils/builder-sessio
 const searchSchema = z.object({
   state: z.string().optional(),
   fableId: z.string().optional(),
+  /** Version of fableId; absent opens the newest. */
+  version: z.number().int().min(1).optional().catch(undefined),
+  /** Schedule that the workflow is edited for. */
+  schedule: z.string().optional(),
   /** Open fableId as a template: fork (create-on-save) and prefill example values */
   template: z.boolean().optional(),
   /** Owning plugin ("store:local") for the example-values lookup */
@@ -41,6 +45,8 @@ function ConfigurePage() {
   const {
     state,
     fableId,
+    version,
+    schedule,
     template,
     templatePlugin,
     templateName,
@@ -50,8 +56,10 @@ function ConfigurePage() {
   } = Route.useSearch()
   return (
     <FableBuilderPage
-      key={builderSessionKey({ fableId, template })}
+      key={builderSessionKey({ fableId, version, schedule, template })}
       fableId={fableId}
+      version={version}
+      scheduleId={schedule}
       encodedState={state}
       templateMode={template}
       templatePlugin={templatePlugin}

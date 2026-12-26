@@ -24,6 +24,15 @@ describe('builderSessionKey', () => {
     )
   })
 
+  it('separates versions and schedules of a blueprint', () => {
+    const keys = [
+      { fableId: 'bp-1' },
+      { fableId: 'bp-1', version: 1 },
+      { fableId: 'bp-1', version: 1, schedule: 's-1' },
+    ].map(builderSessionKey)
+    expect(new Set(keys).size).toBe(3)
+  })
+
   it('is stable for the blank-canvas route', () => {
     expect(builderSessionKey({})).toBe(builderSessionKey({}))
   })

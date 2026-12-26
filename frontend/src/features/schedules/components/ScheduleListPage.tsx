@@ -15,10 +15,12 @@ import { Clock, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { ScheduleListItem } from './ScheduleListItem'
-import type { ScheduleDefinitionResponse } from '@/api/types/schedule.types'
+import type { ScheduleGroup } from '@/features/schedules/utils/schedule-groups'
 import type { ParsedQuery } from '@/features/journal/facets/facet-types'
 import { Button } from '@/components/ui/button'
-import { useSchedules } from '@/api/hooks/useSchedules'
+import { pageSlice } from '@/features/journal/utils/page-slice'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import { stripSystemTags } from '@/lib/system-tags'
 import { FacetSearchBar } from '@/features/journal/facets/FacetSearchBar'
 import { addToken, parseQuery } from '@/features/journal/facets/parse-query'
 import { applyFacetQuery } from '@/features/journal/facets/apply-facet-query'
@@ -42,20 +44,22 @@ const ENABLED_FILTERS: Array<EnabledFilter> = ['all', 'enabled', 'disabled']
  * `tag` facets; other tokens fold into the free-text match.
  */
 function filterSchedules(
-  schedules: ReadonlyArray<ScheduleDefinitionResponse>,
+  groups: ReadonlyArray<ScheduleGroup>,
   query: ParsedQuery,
-): Array<ScheduleDefinitionResponse> {
-  return applyFacetQuery(schedules, query, {
+): Array<ScheduleGroup> {
+  return applyFacetQuery(groups, query, {
     supportedKeys: ['tag'],
-    matchFacet: (schedule, _key, value) =>
-      (schedule.tags ?? []).some((tag) =>
+    matchFacet: ({ current }, _key, value) =>
+      stripSystemTags(current.tags).some((tag) =>
         tag.toLowerCase().includes(value.toLowerCase()),
       ),
-    matchText: (schedule, text) =>
+    matchText: ({ current: schedule }, text) =>
       (schedule.display_name ?? '').toLowerCase().includes(text) ||
       (schedule.display_description ?? '').toLowerCase().includes(text) ||
       schedule.experiment_id.toLowerCase().includes(text) ||
-      (schedule.tags ?? []).some((tag) => tag.toLowerCase().includes(text)),
+      stripSystemTags(schedule.tags).some((tag) =>
+        tag.toLowerCase().includes(text),
+      ),
   })
 }
 
@@ -65,16 +69,9 @@ export function ScheduleListPage() {
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all')
   const [query, setQuery] = useState('')
 
-  const queryEnabled =
-    enabledFilter === 'all' ? undefined : enabledFilter === 'enabled'
+  const { groups, isPending, isError, error } = useScheduleGroups()
 
-  const { data, isLoading, isError, error } = useSchedules(
-    page,
-    PAGE_SIZE,
-    queryEnabled,
-  )
-
-  if (isLoading) {
+  if (isPending) {
     return (
       <ListPageContainer>
         <PageHeader
@@ -95,17 +92,23 @@ export function ScheduleListPage() {
           title={t('page.title')}
           description={t('page.description')}
         />
-        <ErrorPanel message={error.message} />
+        <ErrorPanel message={error?.message ?? ''} />
       </ListPageContainer>
     )
   }
 
-  const schedules = data?.experiments ?? []
-  const sorted = [...schedules].sort((a, b) =>
-    b.created_at.localeCompare(a.created_at),
+  const shown = pageSlice(
+    filterSchedules(
+      groups.filter(
+        ({ current }) =>
+          enabledFilter === 'all' ||
+          current.enabled === (enabledFilter === 'enabled'),
+      ),
+      parseQuery(query),
+    ),
+    page,
+    PAGE_SIZE,
   )
-  const filteredSchedules = filterSchedules(sorted, parseQuery(query))
-  const totalPages = data?.total_pages ?? 1
 
   return (
     <ListPageContainer>
@@ -128,7 +131,13 @@ export function ScheduleListPage() {
         <div className="flex flex-col items-start justify-end gap-4 border-b border-border p-6 sm:flex-row sm:items-center">
           {/* Faceted search — shared with the Forecast Journal — plus tabs. */}
           <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:w-auto sm:justify-end">
-            <FacetSearchBar value={query} onChange={setQuery} />
+            <FacetSearchBar
+              value={query}
+              onChange={(value) => {
+                setQuery(value)
+                setPage(1)
+              }}
+            />
 
             <div className="flex items-center gap-1 text-sm font-medium text-muted-foreground">
               {ENABLED_FILTERS.map((filter) => (
@@ -154,12 +163,11 @@ export function ScheduleListPage() {
         </div>
 
         <div className="divide-y divide-border">
-          {filteredSchedules.length > 0 ? (
-            filteredSchedules.map((schedule) => (
+          {shown.items.length > 0 ? (
+            shown.items.map((group) => (
               <ScheduleListItem
-                key={schedule.experiment_id}
-                scheduleId={schedule.experiment_id}
-                schedule={schedule}
+                key={group.current.experiment_id}
+                group={group}
                 onAddFacet={(token) =>
                   setQuery((current) => addToken(current, token))
                 }
@@ -168,15 +176,19 @@ export function ScheduleListPage() {
           ) : (
             <EmptyState
               icon={Clock}
-              title={t('empty.title')}
-              description={t('empty.description')}
+              title={groups.length > 0 ? t('empty.noMatch') : t('empty.title')}
+              description={
+                groups.length > 0
+                  ? t('empty.noMatchDescription')
+                  : t('empty.description')
+              }
             />
           )}
         </div>
 
         <Pagination
-          page={page}
-          totalPages={totalPages}
+          page={shown.page}
+          totalPages={shown.totalPages}
           onPageChange={setPage}
         />
       </Card>

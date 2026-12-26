@@ -67,14 +67,14 @@ function setupValidFableWithSink(): void {
 }
 
 /**
- * Navigate to the review step. "Review & submit" moved into the split button's
+ * Navigate to the review step. "Review first" moved into the split button's
  * caret menu when "Run once" became the primary action.
  */
 async function openReviewStep(
   screen: Awaited<ReturnType<typeof renderWithRouter>>,
 ): Promise<void> {
   await screen.getByRole('button', { name: /More submit options/i }).click()
-  await screen.getByRole('menuitem', { name: /Review & submit/i }).click()
+  await screen.getByRole('menuitem', { name: /Review first/i }).click()
 }
 
 describe('Fable Builder Integration', () => {
@@ -245,7 +245,7 @@ describe('Fable Builder Integration', () => {
     await expect.element(screen.getByText('Block palette')).toBeVisible()
 
     // Set up a valid fable with source + sink (both configured and connected)
-    // Review & Submit requires valid configuration AND at least one output block
+    // Review requires valid configuration AND at least one output block
     setupValidFableWithSink()
 
     // Wait for validation to complete and report isValid
@@ -255,7 +255,7 @@ describe('Fable Builder Integration', () => {
       })
       .toBe(true)
 
-    // Open the split-button menu and pick "Review & submit"
+    // Open the split-button menu and pick "Review first"
     await openReviewStep(screen)
 
     // Should transition to review step

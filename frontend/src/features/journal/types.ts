@@ -8,6 +8,7 @@
  * does it submit to any jurisdiction.
  */
 
+import type { Trigger } from '@/features/schedules/utils/trigger'
 import type { JobStatus } from '@/api/types/job.types'
 
 /**
@@ -27,6 +28,8 @@ export interface ForecastRunViewModel {
   progress: number
   /** ISO creation timestamp. */
   createdAt: string
+  /** Epoch ms; null when the run has none, undefined when the source cannot tell. */
+  baseTime?: number | null
   /** First source block's title. */
   modelLabel: string | null
   /** Outputs the run produced, or the planned sink-block count. */
@@ -40,18 +43,28 @@ export interface ForecastRunViewModel {
   /** User tags, system markers stripped. */
   tags: Array<string>
   blueprintId: string
+  blueprintVersion: number
   /** The run's config was forked from a saved preset. */
   fromPreset: boolean
   /** Name of the schedule that produced this run, or null for one-off runs. */
   scheduleName: string | null
   /** Id of that schedule, for linking to its page. */
   scheduleId: string | null
+  /** Its cron expression. */
+  scheduleCron: string | null
+  /** How the run was started; null when unknown. */
+  trigger: Trigger | null
   /** Has a retained GRIB output the map can show; null when the source cannot tell. */
   hasComparableOutput: boolean | null
+  /** Has a plot that can still be read; null when the source cannot tell. */
+  hasPlotOutput: boolean | null
   isBookmarked: boolean
 }
 
 /** Status quick-filter tabs — a curated subset of `JobStatus`, plus `all`/`bookmarked`. */
+/** Runs a schedule started, runs started by hand, or both. */
+export type TriggerFilter = 'all' | 'schedule' | 'single'
+
 export type RunFilter =
   | 'all'
   | 'submitted'

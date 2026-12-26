@@ -26,6 +26,7 @@ const searchSchema = z.object({
       'bookmarked',
     ])
     .optional(),
+  trigger: z.enum(['schedule', 'single']).optional(),
   group: z.enum(['none', 'date', 'schedule', 'tag']).optional(),
 })
 

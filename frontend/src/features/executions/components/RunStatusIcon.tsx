@@ -28,11 +28,11 @@ export function RunStatusIcon({ status }: { status: JobStatus }) {
   switch (status) {
     case 'submitted':
     case 'preparing':
-      return <Hourglass className="h-5 w-5 text-blue-500" />
+      return <Hourglass className="h-5 w-5 text-amber-500" />
     case 'running':
-      return <Loader2 className="h-5 w-5 animate-spin text-amber-500" />
+      return <Loader2 className="h-5 w-5 animate-spin text-primary" />
     case 'stopping':
-      return <CircleStop className="h-5 w-5 animate-pulse text-slate-400" />
+      return <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
     case 'stopped':
       return <CircleStop className="h-5 w-5 text-slate-500" />
     case 'completed':

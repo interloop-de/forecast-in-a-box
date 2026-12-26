@@ -15,8 +15,15 @@ import type {
   FableBuilderV1,
 } from '@/api/types/fable.types'
 import type { DraggedFactory } from '@/features/fable-builder/stores/fableBuilderStore'
+import {
+  SCHEDULE_HANDLE_ID,
+  SCHEDULE_NODE_ID,
+} from '@/features/schedules/utils/schedule-node'
 import { getFactory } from '@/api/types/fable.types'
 import { useFableBuilderStore } from '@/features/fable-builder/stores/fableBuilderStore'
+
+/** The schedule in front of the graph takes no blocks. */
+const BLOCK_HANDLE = `.react-flow__handle:not([data-nodeid="${SCHEDULE_NODE_ID}"], [data-handleid="${SCHEDULE_HANDLE_ID}"])`
 
 // Slack (px) around a 20px connection handle so it is an easy drop target.
 const HANDLE_PADDING = 20
@@ -149,7 +156,7 @@ function resolveDrop(
   catalogue: BlockFactoryCatalogue,
 ): DropConnection | null {
   const handles = Array.from(
-    document.querySelectorAll<HTMLElement>('.react-flow__handle'),
+    document.querySelectorAll<HTMLElement>(BLOCK_HANDLE),
   )
 
   // Nearest handle whose padded box covers the point.
@@ -178,7 +185,7 @@ function resolveDrop(
   // Otherwise, a drop anywhere on a node's body still connects.
   const nodeEl = document.elementFromPoint(x, y)?.closest('.react-flow__node')
   const nodeId = nodeEl
-    ?.querySelector('.react-flow__handle')
+    ?.querySelector(BLOCK_HANDLE)
     ?.getAttribute('data-nodeid')
   if (nodeId) {
     return connectionForNode(nodeId, dragged, fable, catalogue, handles)

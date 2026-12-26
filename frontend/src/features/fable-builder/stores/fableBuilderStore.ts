@@ -29,7 +29,7 @@ import {
 
 export type BuilderStep = 'edit' | 'review'
 /** Which tab the submit dialog opens on. */
-export type SubmitDialogMode = 'run' | 'schedule'
+export type SubmitDialogMode = 'run' | 'schedule' | 'update'
 export type { LayoutDirection } from '@/features/fable-builder/utils/layout-blocks'
 
 /** Max number of `fable` snapshots retained on the undo stack. Oldest entries
@@ -103,6 +103,8 @@ interface FableBuilderState {
   /** Blueprint this session was forked from (e.g. a plugin template) —
    *  passed as parent_id when saving creates a new blueprint. */
   forkParentId: string | null
+  /** Schedule whose workflow is being edited. */
+  scheduleId: string | null
   fableName: string
   step: BuilderStep
   selectedBlockId: BlockInstanceId | null
@@ -138,6 +140,8 @@ interface FableBuilderState {
   submitDialogOpen: boolean
   /** Tab the submit dialog opens on; set by the action that opened it. */
   submitDialogMode: SubmitDialogMode
+  /** Schedule that the 'update' mode changes. */
+  submitScheduleId: string | null
   /** Palette block being dragged onto the canvas; null when idle. Not persisted. */
   draggedFactory: DraggedFactory | null
   /** Bounded undo/redo of `fable` snapshots. Selection, panel toggles, and
@@ -209,7 +213,11 @@ interface FableBuilderState {
     restrictions: Record<string, string>,
   ) => void
   setIsValidating: (validating: boolean) => void
-  setSubmitDialogOpen: (open: boolean, mode?: SubmitDialogMode) => void
+  setSubmitDialogOpen: (
+    open: boolean,
+    mode?: SubmitDialogMode,
+    scheduleId?: string,
+  ) => void
   setDraggedFactory: (dragged: DraggedFactory | null) => void
   markSaved: (id: string, version: number, name?: string) => void
   /**
@@ -236,6 +244,7 @@ function createInitialState() {
     fableId: null,
     fableVersion: null,
     forkParentId: null as string | null,
+    scheduleId: null as string | null,
     // Blank by default; FableBuilderHeader renders a translated placeholder.
     fableName: '',
     step: 'edit' as BuilderStep,
@@ -263,6 +272,7 @@ function createInitialState() {
     draftWritePending: false,
     submitDialogOpen: false,
     submitDialogMode: 'run' as SubmitDialogMode,
+    submitScheduleId: null as string | null,
     draggedFactory: null,
     past: [] as ReadonlyArray<FableBuilderV1>,
     future: [] as ReadonlyArray<FableBuilderV1>,
@@ -348,6 +358,7 @@ export const useFableBuilderStore = create<FableBuilderState>()(
               fableId: id,
               fableVersion: null,
               forkParentId: null,
+              scheduleId: null,
               isDirty: false,
               selectedBlockId: null,
               validationState: null,
@@ -727,10 +738,14 @@ export const useFableBuilderStore = create<FableBuilderState>()(
                 ),
             })),
           setIsValidating: (validating) => set({ isValidating: validating }),
-          setSubmitDialogOpen: (open, mode) =>
+          setSubmitDialogOpen: (open, mode, scheduleId) =>
             set(
               open
-                ? { submitDialogOpen: true, submitDialogMode: mode ?? 'run' }
+                ? {
+                    submitDialogOpen: true,
+                    submitDialogMode: mode ?? 'run',
+                    submitScheduleId: scheduleId ?? null,
+                  }
                 : { submitDialogOpen: false },
             ),
           setDraggedFactory: (dragged) => set({ draggedFactory: dragged }),

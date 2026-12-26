@@ -66,6 +66,7 @@ function ShelfRow() {
       fableName: shelf.fableName,
       fableVersion: shelf.fableVersion,
       forkParentId: shelf.forkParentId,
+      scheduleId: shelf.scheduleId ?? null,
       isDirty: true,
     })
     // Strip any payload params so a reload doesn't re-run the arrival.
