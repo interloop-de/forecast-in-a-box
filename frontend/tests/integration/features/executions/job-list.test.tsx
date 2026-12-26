@@ -321,6 +321,58 @@ describe('RunListPage Integration', () => {
       expect(screen.getByTestId('run-row-job-running-002').query()).toBeNull()
     })
 
+    it('names the base times of the ticked runs, the newest forecast as A', async () => {
+      for (const day of ['18', '19']) {
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id: `plots-${day}`,
+          status: 'completed',
+          resolution: {
+            source: { base_time: `2026-12-${day}T00:00:00+00:00` },
+          },
+        })
+      }
+      const { router, ...screen } = await renderJobList('?q=plots-')
+      for (const day of ['18', '19']) {
+        const row = screen.getByTestId(`run-row-plots-${day}`)
+        await expect
+          .element(row.getByText(`Base time 2026-12-${day} 00:00 UTC`))
+          .toBeVisible()
+        row.element().scrollIntoView({ block: 'center' })
+        await row.getByRole('checkbox').click()
+      }
+      await expect
+        .element(screen.getByText('2026-12-18 00:00', { exact: true }))
+        .toBeVisible()
+      await screen.getByRole('button', { name: 'Compare plots' }).click()
+      await expect
+        .poll(() => router.state.location.href)
+        .toMatch(/^\/execute\/plots-19\?compare=plots-18&plot=map_plot/)
+    })
+
+    it('compares the plots of two runs that have none in common', async () => {
+      const [[id, plot]] = Object.entries(splitPlotExecution.outputs ?? {})
+      for (const block of ['map_plot', 'other_plot']) {
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id: `plots-${block}`,
+          status: 'completed',
+          outputs: { [id]: { ...plot, original_block: block } },
+        })
+      }
+      const { router, ...screen } = await renderJobList('?q=plots-')
+      for (const block of ['map_plot', 'other_plot']) {
+        const row = screen.getByTestId(`run-row-plots-${block}`)
+        await expect.element(row).toBeVisible()
+        row.element().scrollIntoView({ block: 'center' })
+        await row.getByRole('checkbox').click()
+      }
+      await screen.getByRole('button', { name: 'Compare plots' }).click()
+      await expect
+        .poll(() => router.state.location.href)
+        .toMatch(/^\/execute\/plots-\w+\?compare=plots-\w+&plot=map_plot/)
+    })
+
     it('runs ticked on different pages stay selected for comparison', async () => {
       seedCompletedRuns(12)
       const screen = await renderJobList()
@@ -343,9 +395,12 @@ describe('RunListPage Integration', () => {
       await row12.getByRole('checkbox').click()
 
       await expect.element(screen.getByText('2 runs selected')).toBeVisible()
+      // GRIB outputs only.
+      const map = screen.getByRole('button', { name: 'Compare on the map' })
+      await expect.element(map).toBeEnabled()
       await expect
-        .element(screen.getByRole('button', { name: 'Compare selected' }))
-        .toBeEnabled()
+        .element(screen.getByRole('button', { name: 'Compare plots' }))
+        .toHaveAttribute('aria-disabled', 'true')
       const row11 = screen.getByTestId('run-row-job-completed-extra-11')
       // A comparison takes two runs.
       await expect

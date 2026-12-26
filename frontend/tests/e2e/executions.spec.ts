@@ -291,4 +291,34 @@ test.describe('Execution Detail Page', () => {
       }
     }
   })
+
+  test('the compare panel opens without moving the page', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 700 })
+    await navigateTo(page, '/execute')
+    await page.goto('/execute?status=completed')
+    const run = page.locator('main a[href^="/execute/"]').first()
+    const hasRun = await run.waitFor({ timeout: 10000 }).then(
+      () => true,
+      () => false,
+    )
+    test.skip(!hasRun, 'needs a completed run')
+    await run.click()
+    const open = page.getByRole('button', { name: 'Compare with other runs' })
+    await expect(open).toBeVisible()
+    // As tall as the graph and the outputs beside it.
+    const divider = page.getByRole('separator', { name: 'Resize panels' })
+    await expect(divider).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 60))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(60)
+    const before = await divider.boundingBox()
+
+    await open.click()
+    const panel = page.getByRole('region', { name: 'Compare this run with' })
+    await expect(panel).toBeVisible()
+    await expect
+      .poll(async () => (await divider.boundingBox())?.y)
+      .toBeGreaterThan((before?.y ?? 0) + 100)
+    expect(await page.evaluate(() => window.scrollY)).toBe(60)
+    expect((await divider.boundingBox())?.height).toBe(before?.height)
+  })
 })

@@ -39,7 +39,11 @@ interface DimNavigatorProps {
   playing: boolean
   canPlay: boolean
   onTogglePlay: () => void
+  /** The space key plays another side. */
+  isSpaceElsewhere?: boolean
   onSelect: (item: OutputItem) => void
+  /** Set while comparing: whether the other side has this plot too. */
+  isPaired?: (item: OutputItem) => boolean
 }
 
 /** Picker per coordinate; steps get a timeline. */
@@ -52,7 +56,9 @@ export function DimNavigator({
   playing,
   canPlay,
   onTogglePlay,
+  isSpaceElsewhere = false,
   onSelect,
+  isPaired,
 }: DimNavigatorProps) {
   const { t } = useTranslation('executions')
   const stepPoints =
@@ -81,7 +87,9 @@ export function DimNavigator({
       onClick={onTogglePlay}
     >
       {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-      <kbd className={kbdBadge}>{t('outputs.viewer.spaceKey')}</kbd>
+      <kbd className={cn(kbdBadge, isSpaceElsewhere && 'invisible')}>
+        {t('outputs.viewer.spaceKey')}
+      </kbd>
     </button>
   )
 
@@ -114,6 +122,7 @@ export function DimNavigator({
             points={stepPoints}
             current={item}
             onSelect={onSelect}
+            isPaired={isPaired}
             onVertical={(direction) => {
               const target =
                 slowKey && dimNeighbor(items, item, slowKey, direction)

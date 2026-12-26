@@ -8,15 +8,24 @@
  * does it submit to any jurisdiction.
  */
 
+import { Info } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { JobStatus, RunOutputs } from '@/api/types/job.types'
 import type { LostTaskIds } from '@/features/executions/outputs/availability'
+import type { RunIdentity } from '@/features/executions/outputs/types'
 import type { BlockSettings } from '@/features/executions/outputs/block-settings'
+import { P } from '@/components/base/typography'
+import { canonicalMime } from '@/features/executions/outputs/mime'
 import { OutputsView } from '@/features/executions/outputs/OutputsView'
 
 interface OutputsPanelProps {
   jobId: string
   /** Attempt the outputs belong to. */
   attempt: number
+  /** Number of the run's latest attempt. */
+  latestAttempt: number
+  /** Names this run in a comparison. */
+  run: RunIdentity
   status: JobStatus
   outputs: RunOutputs | null
   /** Reasons for outputs that are no longer retrievable. */
@@ -38,6 +47,8 @@ interface OutputsPanelProps {
 export function OutputsPanel({
   jobId,
   attempt,
+  latestAttempt,
+  run,
   status,
   outputs,
   lostTaskIds,
@@ -48,22 +59,42 @@ export function OutputsPanel({
   toolbarSlot,
   onViewLogs,
 }: OutputsPanelProps) {
+  // Decided by the planned outputs, so the notice does not appear midway.
+  const hasPdf = Object.values(outputs ?? {}).some(
+    (meta) => canonicalMime(meta.mime_type) === 'application/pdf',
+  )
   return (
-    // Remount per attempt so sniffed-mime and open-viewer state never leak:
-    // task ids are only unique within one attempt of one job.
-    <OutputsView
-      key={`${jobId}:${attempt}`}
-      jobId={jobId}
-      attempt={attempt}
-      status={status}
-      outputs={outputs}
-      lostTaskIds={lostTaskIds}
-      completedBlockIds={completedBlockIds}
-      plannedBlockIds={plannedBlockIds}
-      blockNames={blockNames}
-      blockSettings={blockSettings}
-      toolbarSlot={toolbarSlot}
-      onViewLogs={onViewLogs}
-    />
+    <>
+      {hasPdf && <PdfNotice />}
+      {/* Remount per attempt so sniffed-mime and open-viewer state never leak:
+          task ids are only unique within one attempt of one job. */}
+      <OutputsView
+        key={`${jobId}:${attempt}`}
+        jobId={jobId}
+        attempt={attempt}
+        latestAttempt={latestAttempt}
+        run={run}
+        status={status}
+        outputs={outputs}
+        lostTaskIds={lostTaskIds}
+        completedBlockIds={completedBlockIds}
+        plannedBlockIds={plannedBlockIds}
+        blockNames={blockNames}
+        blockSettings={blockSettings}
+        toolbarSlot={toolbarSlot}
+        onViewLogs={onViewLogs}
+      />
+    </>
+  )
+}
+
+/** The backend stores PNG, SVG and text outputs, but no PDF. */
+function PdfNotice() {
+  const { t } = useTranslation('executions')
+  return (
+    <P className="flex items-start gap-2 text-sm text-muted-foreground">
+      <Info className="mt-0.5 h-4 w-4 shrink-0" />
+      {t('outputs.pdfNotKept')}
+    </P>
   )
 }

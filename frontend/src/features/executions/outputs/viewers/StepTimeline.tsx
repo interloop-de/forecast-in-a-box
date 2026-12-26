@@ -22,6 +22,8 @@ interface StepTimelineProps {
   onSelect: (item: OutputItem) => void
   /** Up/down step the outer coordinate, as they do elsewhere in the viewer. */
   onVertical?: (direction: -1 | 1) => void
+  /** Set while comparing: steps only one side has are drawn faint. */
+  isPaired?: (item: OutputItem) => boolean
 }
 
 /** Max day labels; others keep just a tick. */
@@ -33,6 +35,7 @@ export function StepTimeline({
   current,
   onSelect,
   onVertical,
+  isPaired,
 }: StepTimelineProps) {
   const { t } = useTranslation('executions')
   const trackRef = useRef<HTMLDivElement>(null)
@@ -120,7 +123,11 @@ export function StepTimeline({
           key={item.taskId}
           className={cn(
             'absolute top-2 h-2 w-px -translate-x-1/2',
-            item.taskId === current.taskId ? 'bg-transparent' : 'bg-white/70',
+            item.taskId === current.taskId
+              ? 'bg-transparent'
+              : !isPaired || isPaired(item)
+                ? 'bg-white/70'
+                : 'bg-white/20',
           )}
           style={{ left: at(step) }}
         />

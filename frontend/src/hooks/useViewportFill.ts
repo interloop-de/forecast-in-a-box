@@ -14,11 +14,16 @@ import { useCallback, useLayoutEffect, useState } from 'react'
  * Height landing the element's bottom on the viewport bottom; the page
  * stays a normal document (footer below the fold). Re-measures on resize
  * and body-height changes (banner dismissal). Callback ref — the target
- * usually mounts after loading states.
+ * usually mounts after loading states. An element matching `ignore` pushes
+ * the target down without shrinking it.
  */
 export function useViewportFill(
   active: boolean,
-  { minPx = 480, insetPx = 16 }: { minPx?: number; insetPx?: number } = {},
+  {
+    minPx = 480,
+    insetPx = 16,
+    ignore,
+  }: { minPx?: number; insetPx?: number; ignore?: string } = {},
 ): { ref: (node: HTMLDivElement | null) => void; height: number | null } {
   const [el, setEl] = useState<HTMLDivElement | null>(null)
   const ref = useCallback((node: HTMLDivElement | null) => setEl(node), [])
@@ -28,7 +33,11 @@ export function useViewportFill(
     if (!active || !el) return
     const update = () => {
       const docTop = el.getBoundingClientRect().top + window.scrollY
-      setHeight(Math.max(minPx, window.innerHeight - docTop - insetPx))
+      const ignored = ignore
+        ? (document.querySelector(ignore)?.getBoundingClientRect().height ?? 0)
+        : 0
+      const left = window.innerHeight - docTop + ignored - insetPx
+      setHeight(Math.max(minPx, Math.round(left)))
     }
     update()
     window.addEventListener('resize', update)
@@ -38,7 +47,7 @@ export function useViewportFill(
       window.removeEventListener('resize', update)
       observer.disconnect()
     }
-  }, [active, el, minPx, insetPx])
+  }, [active, el, minPx, insetPx, ignore])
 
   return { ref, height }
 }

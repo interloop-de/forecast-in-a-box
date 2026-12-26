@@ -19,7 +19,7 @@
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { HttpResponse, http } from 'msw'
 import { strToU8, zipSync } from 'fflate'
@@ -44,6 +44,11 @@ import {
 } from '@tests/../mocks/data/job.data'
 import { resetLensState } from '@tests/../mocks/data/lens.data'
 import { worker } from '@tests/test-extend'
+import {
+  mockSchedule,
+  mockScheduleRun,
+  serveSchedules,
+} from '@tests/utils/schedule-mocks'
 import type { AuthContextValue } from '@/features/auth/AuthContext'
 import { API_ENDPOINTS } from '@/api/endpoints'
 import { AuthContext } from '@/features/auth/AuthContext'
@@ -108,6 +113,26 @@ async function renderDetailPage(jobId: string, search = '') {
     </QueryClientProvider>,
   )
   return Object.assign(screen, { router })
+}
+
+/** The timeline that opens from a button in the plot viewer. */
+const runPicker = () =>
+  page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('group', { name: 'Time range' }) })
+
+/** Unstyled, a mark on the timeline has no size to click on. */
+async function pickRun(name: string | RegExp) {
+  const mark = runPicker().getByRole('button', { name })
+  await expect.element(mark).toBeInTheDocument()
+  ;(mark.element() as HTMLElement).click()
+}
+
+/** A start time with the name its mark gets on a timeline. */
+function hoursAgo(hours: number) {
+  const at = Math.floor(Date.now() / 60_000) * 60_000 - hours * 3_600_000
+  const iso = new Date(at).toISOString()
+  return { iso, name: new RegExp(`^${iso.slice(0, 16).replace('T', ' ')}`) }
 }
 
 describe('RunDetailPage Integration', () => {
@@ -302,6 +327,279 @@ describe('RunDetailPage Integration', () => {
     })
   })
 
+  describe('schedule series', () => {
+    /** Three runs of one schedule; the oldest was restarted last. */
+    function daily() {
+      for (const id of ['mon', 'tue', 'wed']) {
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id: id,
+          status: 'completed',
+        })
+      }
+      serveSchedules(
+        [
+          // Same workflow, but it never started this run.
+          mockSchedule('Other', 'def-007'),
+          mockSchedule('Daily', 'def-007'),
+        ],
+        {
+          Daily: [
+            mockScheduleRun('mon', '20', {
+              attempt_count: 2,
+              created_at: '2026-12-22T09:00:00+00:00',
+            }),
+            mockScheduleRun('wed', '22', {}, 3),
+            mockScheduleRun('tue', '21', { status: 'failed' }),
+          ],
+        },
+      )
+    }
+
+    it('names the schedule that started the run and steps in slot order', async () => {
+      daily()
+      const { router, ...screen } = await renderDetailPage(
+        'wed',
+        '?groupBy=param&attempt=1',
+      )
+      const line = screen.getByRole('group', { name: 'Runs of this schedule' })
+      await expect
+        .element(line.getByRole('link', { name: /^Daily · Every/ }))
+        .toBeVisible()
+      await expect
+        .element(line.getByRole('img', { name: 'Schedule' }))
+        .toBeInTheDocument()
+      await expect.element(line.getByText(/started 3 min later/)).toBeVisible()
+      // Tooltips open on focus by keyboard only.
+      await userEvent.keyboard('{Escape}')
+      ;(
+        line
+          .getByRole('link', { name: /^Daily · Every/ })
+          .element() as HTMLElement
+      ).focus()
+      await expect
+        .element(screen.getByText(/^Next run 2026-12-23/))
+        .toBeInTheDocument()
+      await expect
+        .element(line.getByLabelText('Next run of this schedule'))
+        .toHaveAttribute('aria-disabled', 'true')
+
+      // Tuesday is before Wednesday, though Monday was started later.
+      await line
+        .getByRole('link', { name: 'Previous run of this schedule' })
+        .click()
+      await expect
+        .poll(() => router.state.location.pathname)
+        .toBe('/execute/tue')
+      expect(router.state.location.search).toEqual({ groupBy: 'param' })
+    })
+
+    it('steps back to the first run and no further', async () => {
+      daily()
+      const { router, ...screen } = await renderDetailPage('tue')
+      const line = screen.getByRole('group', { name: 'Runs of this schedule' })
+      const previous = line.getByLabelText('Previous run of this schedule')
+      await expect.element(previous).toHaveAttribute('href', '/execute/mon')
+      await previous.click()
+      await expect
+        .poll(() => router.state.location.pathname)
+        .toBe('/execute/mon')
+      await expect.element(previous).toHaveAttribute('aria-disabled', 'true')
+    })
+
+    it('keeps the page and the timeline in place while another run opens', async () => {
+      daily()
+      let open = () => {}
+      const held = new Promise<void>((resolve) => (open = resolve))
+      worker.use(
+        http.get(API_ENDPOINTS.job.get, async ({ request }) => {
+          const id = new URL(request.url).searchParams.get('run_id')
+          if (id === 'mon') await held
+        }),
+      )
+      const screen = await renderDetailPage('wed')
+      const line = screen.getByRole('group', { name: 'Runs of this schedule' })
+      const mark = (day: string) =>
+        line.getByRole('link', { name: new RegExp(`^2026-12-${day} 06:00`) })
+      await expect.element(mark('22')).toHaveAttribute('aria-current', 'page')
+      const order = () =>
+        line
+          .getByRole('link', { name: /^2026/ })
+          .elements()
+          .map((el) => el.getAttribute('href'))
+      const before = order()
+
+      // Unstyled, the mark has no size to click on.
+      ;(mark('20').element() as HTMLElement).click()
+      // Marked at once, though the page still shows Wednesday.
+      await expect.element(mark('20')).toHaveAttribute('aria-current', 'page')
+      await expect
+        .element(screen.getByText('wed', { exact: true }))
+        .toBeInTheDocument()
+      expect(order()).toEqual(before)
+
+      open()
+      await expect
+        .element(screen.getByText('mon', { exact: true }))
+        .toBeInTheDocument()
+      expect(order()).toEqual(before)
+    })
+
+    it('compares with a completed run once it is picked', async () => {
+      daily()
+      const { router, ...screen } = await renderDetailPage('wed')
+      await screen
+        .getByRole('button', { name: 'Compare with other runs' })
+        .click()
+      const panel = screen.getByRole('region', {
+        name: 'Compare this run with',
+      })
+      const mark = (day: string) =>
+        panel.getByRole('button', { name: new RegExp(`^2026-12-${day} 06:00`) })
+      // Wednesday is on side A, and Tuesday failed.
+      await expect.element(mark('22')).toHaveAttribute('aria-pressed', 'true')
+      await expect.element(mark('21')).toHaveAttribute('aria-disabled', 'true')
+      ;(mark('21').element() as HTMLElement).click()
+      await expect.element(mark('20')).toHaveAttribute('aria-pressed', 'false')
+      await expect.element(panel.getByText('No run picked yet')).toBeVisible()
+      await expect
+        .element(panel.getByRole('button', { name: 'Compare plots' }))
+        .toHaveAttribute('aria-disabled', 'true')
+
+      ;(mark('20').element() as HTMLElement).click()
+      await expect
+        .element(
+          panel
+            .getByRole('group', { name: 'Run B' })
+            .getByText(/Scheduled for 2026-12-20 06:00/),
+        )
+        .toBeVisible()
+      await panel.getByRole('button', { name: 'Compare plots' }).click()
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ panel: 'compare', compare: 'mon' })
+      await expect.element(screen.getByRole('dialog')).toBeInTheDocument()
+    })
+
+    it('takes another run from the timeline, and keeps the one chosen in the viewer', async () => {
+      const bases = { tue: '19', wed: '20', thu: '20' }
+      for (const [run_id, day] of Object.entries(bases)) {
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id,
+          status: 'completed',
+          resolution: {
+            source: { base_time: `2026-12-${day}T00:00:00+00:00` },
+          },
+        })
+      }
+      serveSchedules([mockSchedule('Daily', 'def-007')], {
+        Daily: [
+          mockScheduleRun('tue', '21'),
+          mockScheduleRun('wed', '22'),
+          mockScheduleRun('thu', '23'),
+        ],
+      })
+      const { router, ...screen } = await renderDetailPage(
+        'thu',
+        '?panel=compare',
+      )
+      const panel = screen.getByRole('region', {
+        name: 'Compare this run with',
+      })
+      const mark = (day: string) =>
+        panel.getByRole('button', { name: new RegExp(`^2026-12-${day} 06:00`) })
+      const isPicked = (day: string) =>
+        expect.element(mark(day)).toHaveAttribute('aria-pressed', 'true')
+      await expect.element(mark('22')).toBeInTheDocument()
+      // Unstyled, the mark has no size to click on.
+      ;(mark('22').element() as HTMLElement).click()
+      await isPicked('22')
+      await expect.element(mark('21')).toHaveAttribute('aria-pressed', 'false')
+
+      await panel
+        .getByRole('button', { name: 'Compare with the run before' })
+        .click()
+      await isPicked('21')
+      await panel.getByRole('button', { name: 'Compare plots' }).click()
+      // Opens on a plot that both runs have.
+      await expect
+        .poll(() => router.state.location.search)
+        .toEqual({
+          panel: 'compare',
+          with: 'tue',
+          compare: 'tue',
+          plot: 'map_plot:4b',
+        })
+
+      // A run chosen in the viewer stays picked once it closes.
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: /^Run on side B/ })
+        .click()
+      await pickRun(/^2026-12-22 06:00/)
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ compare: 'wed' })
+      await userEvent.keyboard('{Escape}')
+      await expect
+        .poll(() => router.state.location.search)
+        .toEqual({ panel: 'compare', with: 'wed' })
+      await isPicked('22')
+    })
+
+    it('offers the completed runs of the schedule in the plot viewer', async () => {
+      daily()
+      const { router, ...screen } = await renderDetailPage('wed')
+      await expect
+        .element(screen.getByRole('group', { name: 'Runs of this schedule' }))
+        .toBeVisible()
+      await screen.getByRole('button', { name: 'View' }).first().click()
+      await screen
+        .getByRole('button', { name: 'Compare with another attempt or run' })
+        .click()
+      const failed = runPicker().getByRole('button', {
+        name: /^2026-12-21 06:00/,
+      })
+      await expect.element(failed).toHaveAttribute('aria-disabled', 'true')
+      await pickRun(/^2026-12-20 06:00/)
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ compare: 'mon' })
+    })
+
+    it('edits the schedule, or a variation without it', async () => {
+      daily()
+      const screen = await renderDetailPage('wed')
+      await expect
+        .element(screen.getByRole('link', { name: /^Daily · Every/ }))
+        .toBeVisible()
+      await screen.getByRole('button', { name: 'Edit workflow' }).click()
+      await expect
+        .poll(() => screen.router.state.location.search)
+        .toMatchObject({ fableId: 'def-007', schedule: 'Daily' })
+      screen.router.history.back()
+      await screen
+        .getByRole('button', { name: 'More ways to use this workflow' })
+        .click()
+      await screen.getByRole('menuitem', { name: /Try a variation/ }).click()
+      await expect
+        .poll(() => screen.router.state.location.search)
+        .toEqual({ fableId: 'def-007', version: 1 })
+    })
+
+    it('says that no schedule started the run', async () => {
+      daily()
+      const screen = await renderDetailPage('job-completed-001')
+      await expect
+        .element(screen.getByText('Single run', { exact: true }))
+        .toBeVisible()
+      expect(
+        screen.getByRole('group', { name: 'Runs of this schedule' }).query(),
+      ).toBeNull()
+    })
+  })
+
   describe('attempts', () => {
     const twoAttempts = () =>
       injectMockExecution({
@@ -396,6 +694,459 @@ describe('RunDetailPage Integration', () => {
         stop: () => worker.events.removeListener('request:start', record),
       }
     }
+
+    /** Split-plot run on attempt 2; attempt 1 failed before msl step 12. */
+    function twoPlotAttempts() {
+      injectMockExecution({ ...splitPlotExecution, attempt_count: 2 })
+      injectMockAttempt({
+        ...splitPlotExecution,
+        status: 'failed',
+        outputs: {
+          ...splitPlotExecution.outputs,
+          'map_plot:1a': {
+            ...splitPlotExecution.outputs!['map_plot:1a'],
+            is_available: false,
+          },
+        },
+      })
+    }
+
+    type Screen = Awaited<ReturnType<typeof renderDetailPage>>
+    /** A fact in the head of a side. */
+    const shownOn = (
+      screen: Pick<Screen, 'getByRole'>,
+      side: 'A' | 'B',
+      text: string,
+    ) =>
+      screen
+        .getByRole('group', { name: `Side ${side}`, exact: true })
+        .getByText(text, { exact: true })
+    /** A thumbnail below a side. */
+    const thumbnail = (
+      screen: Pick<Screen, 'getByRole'>,
+      side: 'A' | 'B',
+      step: number,
+    ) =>
+      screen
+        .getByRole('group', { name: `Steps of side ${side}` })
+        .getByRole('navigation')
+        .getByRole('button', { name: new RegExp(`step ${step}$`) })
+
+    async function openCompare(
+      screen: Awaited<ReturnType<typeof renderDetailPage>>,
+    ) {
+      await screen.getByRole('button', { name: 'View' }).first().click()
+      await screen
+        .getByRole('button', { name: 'Compare with another attempt or run' })
+        .click()
+      await runPicker()
+        .getByRole('button', { name: 'Attempt 1', exact: true })
+        .click()
+    }
+
+    it('compares a plot with the same plot of another attempt', async () => {
+      twoPlotAttempts()
+      const plots = recordAttempts('/outputContent')
+      try {
+        const screen = await renderDetailPage('job-split-007')
+        await openCompare(screen)
+        await expect
+          .element(
+            screen.getByRole('img', {
+              name: 'Attempt 2 · map_plot · msl · step 0',
+            }),
+          )
+          .toBeInTheDocument()
+        await expect
+          .element(
+            screen.getByRole('img', {
+              name: 'Attempt 1 · map_plot · msl · step 0',
+            }),
+          )
+          .toBeInTheDocument()
+        expect(new Set(plots.asked)).toEqual(new Set(['1', '2']))
+
+        // The arrows belong to the open timeline, not to the outputs.
+        await screen.getByRole('button', { name: /^Run on side B/ }).click()
+        await expect.element(runPicker()).toBeVisible()
+        await userEvent.keyboard('{ArrowRight}{Escape}')
+        await expect.poll(() => runPicker().query()).toBeNull()
+        await expect.element(shownOn(screen, 'A', 'step 0')).toBeVisible()
+        // Attempt 1 has no step 12, so both sides go on to step 24.
+        await userEvent.keyboard('{ArrowRight}')
+        await expect.element(shownOn(screen, 'A', 'step 24')).toBeVisible()
+        await expect.element(shownOn(screen, 'B', 'step 24')).toBeVisible()
+      } finally {
+        plots.stop()
+      }
+    })
+
+    it('takes only plots for side B', async () => {
+      const outputs = splitPlotExecution.outputs!
+      injectMockExecution({ ...splitPlotExecution, attempt_count: 2 })
+      injectMockAttempt({
+        ...splitPlotExecution,
+        outputs: {
+          ...outputs,
+          'map_plot:1a': {
+            ...outputs['map_plot:1a'],
+            mime_type: 'application/pdf',
+          },
+        },
+      })
+      const screen = await renderDetailPage('job-split-007')
+      await openCompare(screen)
+      await expect.element(thumbnail(screen, 'B', 24).first()).toBeVisible()
+      expect(
+        screen
+          .getByRole('group', { name: 'Steps of side B' })
+          .getByRole('button', { name: /msl.*step 12$/ })
+          .query(),
+      ).toBeNull()
+    })
+
+    it('compares an earlier attempt with what that attempt used', async () => {
+      const base = (day: string) => ({
+        source: { base_time: `2026-12-${day}T00:00:00+00:00` },
+      })
+      dayEarlierRun()
+      injectMockExecution({
+        ...splitPlotExecution,
+        attempt_count: 2,
+        resolution: base('20'),
+      })
+      injectMockAttempt({
+        ...splitPlotExecution,
+        status: 'failed',
+        resolution: base('19'),
+      })
+      const screen = await renderDetailPage(
+        'job-split-007',
+        '?attempt=1&panel=compare&with=job-split-earlier',
+      )
+      const facts = screen.getByRole('group', { name: 'Run A' })
+      await expect.element(facts.getByText('2026-12-19 00:00')).toBeVisible()
+      await screen.getByRole('button', { name: 'Compare on the map' }).hover()
+      await expect
+        .element(screen.getByText(/^The map reads the latest attempt only/))
+        .toBeInTheDocument()
+
+      await screen.getByRole('button', { name: 'Compare plots' }).click()
+      await expect
+        .element(
+          screen.getByRole('img', { name: /2026-12-19 .*· msl · step 0$/ }),
+        )
+        .toBeInTheDocument()
+      await expect
+        .element(
+          screen.getByRole('img', { name: /2026-12-18 .*· msl · step 24$/ }),
+        )
+        .toBeInTheDocument()
+    })
+
+    it('flips between the two attempts in the flicker layout', async () => {
+      twoPlotAttempts()
+      const screen = await renderDetailPage('job-split-007')
+      await openCompare(screen)
+      await screen.getByRole('button', { name: 'Flicker' }).click()
+      // One letter in each head, one more on the plot.
+      const letters = () =>
+        ['A', 'B'].map(
+          (slot) =>
+            screen
+              .getByRole('dialog')
+              .getByRole('img', { name: `Side ${slot}`, exact: true })
+              .elements().length,
+        )
+      await expect.poll(letters).toEqual([2, 1])
+      await userEvent.keyboard('f')
+      await expect.poll(letters).toEqual([1, 2])
+    })
+
+    /** The split run again, issued a day earlier. */
+    function dayEarlierRun() {
+      const base = (day: string) => ({
+        source: { base_time: `2026-12-${day}T00:00:00+00:00` },
+      })
+      injectMockExecution({ ...splitPlotExecution, resolution: base('19') })
+      injectMockExecution({
+        ...splitPlotExecution,
+        run_id: 'job-split-earlier',
+        created_at: hoursAgo(26).iso,
+        status: 'completed',
+        resolution: base('18'),
+      })
+    }
+
+    it('compares with another run at the same valid time', async () => {
+      dayEarlierRun()
+      const screen = await renderDetailPage('job-split-007')
+      await screen.getByRole('button', { name: 'View' }).first().click()
+      await screen
+        .getByRole('button', { name: 'Compare with another attempt or run' })
+        .click()
+      await pickRun(hoursAgo(26).name)
+      // Step 0 of the 19th is step 24 of the 18th.
+      await expect
+        .element(
+          // Named by its own step, not by the one on side A.
+          screen.getByRole('img', { name: /2026-12-18 .*· msl · step 24$/ }),
+        )
+        .toBeInTheDocument()
+      // Both plots show the same moment.
+      const valid = screen.getByText('Valid 2026-12-19 00:00 UTC')
+      await expect.poll(() => valid.elements().length).toBe(2)
+      expect(screen.getByText('24 h earlier').query()).toBeNull()
+
+      // Both move together.
+      const link = screen.getByRole('button', { name: 'Link steps' })
+      await expect.element(link).toHaveAttribute('aria-pressed', 'true')
+      // Past msl step 12, whose counterpart was never made, to 2t.
+      await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+      await expect.element(shownOn(screen, 'A', 'step 12')).toBeVisible()
+      await expect.element(shownOn(screen, 'B', 'step 36')).toBeVisible()
+      ;(thumbnail(screen, 'B', 24).element() as HTMLElement).click()
+      await expect.element(shownOn(screen, 'A', 'step 0')).toBeVisible()
+      await expect.element(shownOn(screen, 'B', 'step 24')).toBeVisible()
+
+      // Side A has nothing for step 0 of the earlier run: only B goes there.
+      ;(thumbnail(screen, 'B', 0).element() as HTMLElement).click()
+      await expect.element(link).toHaveAttribute('aria-pressed', 'false')
+      await expect.element(shownOn(screen, 'A', 'step 0')).toBeVisible()
+      await expect.element(shownOn(screen, 'B', 'step 0')).toBeVisible()
+      await expect
+        .element(screen.getByText('Valid 2026-12-18 00:00 UTC'))
+        .toBeVisible()
+      await expect.element(screen.getByText('24 h earlier')).toBeVisible()
+    })
+
+    it('steps each side on its own, and links them as far apart as they are', async () => {
+      dayEarlierRun()
+      const { router, ...screen } = await renderDetailPage(
+        'job-split-007',
+        '?compare=job-split-earlier',
+      )
+      await expect.element(shownOn(screen, 'B', 'step 24')).toBeVisible()
+      const link = screen.getByRole('button', { name: 'Link steps' })
+      await link.click()
+      ;(thumbnail(screen, 'B', 12).element() as HTMLElement).click()
+      await expect.element(shownOn(screen, 'B', 'step 12')).toBeVisible()
+      await expect.element(shownOn(screen, 'A', 'step 0')).toBeVisible()
+      // The keys move the side used last, also with the focus still on the link.
+      await userEvent.keyboard('{ArrowLeft}')
+      await expect.element(shownOn(screen, 'B', 'step 0')).toBeVisible()
+      await expect
+        .poll(() => router.state.location.search)
+        .toEqual({
+          compare: 'job-split-earlier',
+          plot: 'map_plot:4b',
+          other: 'map_plot:4b',
+          linked: false,
+        })
+
+      await link.click()
+      await userEvent.keyboard('{ArrowRight}')
+      await expect.element(shownOn(screen, 'A', 'step 12')).toBeVisible()
+      await expect.element(shownOn(screen, 'B', 'step 12')).toBeVisible()
+      await userEvent.keyboard('{Escape}')
+      await expect.poll(() => router.state.location.search).toEqual({})
+    })
+
+    it('puts another run on side A and keeps side B', async () => {
+      dayEarlierRun()
+      injectMockExecution({
+        ...splitPlotExecution,
+        run_id: 'job-split-newer',
+        created_at: hoursAgo(13).iso,
+        status: 'completed',
+        resolution: { source: { base_time: '2026-12-20T00:00:00+00:00' } },
+      })
+      const { router, ...screen } = await renderDetailPage(
+        'job-split-007',
+        '?compare=job-split-earlier&plot=map_plot%3A77',
+      )
+      await expect.element(shownOn(screen, 'B', 'step 36')).toBeVisible()
+      await screen.getByRole('button', { name: /^Run on side A/ }).click()
+      await pickRun(hoursAgo(13).name)
+      await expect
+        .poll(() => router.state.location.pathname)
+        .toBe('/execute/job-split-newer')
+      await expect.element(shownOn(screen, 'B', 'step 36')).toBeVisible()
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ compare: 'job-split-earlier' })
+    })
+
+    it('says when the other run plots another parameter', async () => {
+      const [[id, plot]] = Object.entries(splitPlotExecution.outputs ?? {})
+      for (const [day, param] of [
+        ['19', '167'],
+        ['18', '151'],
+      ]) {
+        injectMockExecution({
+          ...splitPlotExecution,
+          run_id: `param-${param}`,
+          status: 'completed',
+          outputs: { [id]: { ...plot, dimension_kvs: [['step', '0']] } },
+          resolution: {
+            source: { base_time: `2026-12-${day}T00:00:00+00:00` },
+            map_plot: { param },
+          },
+        })
+      }
+      const screen = await renderDetailPage('param-167?compare=param-151')
+      await expect
+        .element(
+          screen.getByText(/shows Mean sea level pressure \[Pa\] \(msl\)/),
+        )
+        .toBeInTheDocument()
+      // Its plot is still there to pick.
+      ;(thumbnail(screen, 'B', 0).element() as HTMLElement).click()
+      await expect.element(shownOn(screen, 'B', 'step 0')).toBeVisible()
+    })
+
+    it('offers the recent runs to a run that no schedule started', async () => {
+      dayEarlierRun()
+      injectMockExecution({
+        ...splitPlotExecution,
+        run_id: 'job-split-later',
+        status: 'completed',
+        resolution: { source: { base_time: '2026-12-19T00:00:00+00:00' } },
+      })
+      const { router, ...screen } = await renderDetailPage(
+        'job-split-later',
+        '?panel=compare',
+      )
+      const panel = screen.getByRole('region', {
+        name: 'Compare this run with',
+      })
+      const mark = panel.getByRole('button', { name: hoursAgo(26).name })
+      await expect.element(mark).toBeInTheDocument()
+      ;(mark.element() as HTMLElement).click()
+      await expect
+        .element(
+          panel
+            .getByRole('group', { name: 'Run B' })
+            .getByText('2026-12-18 00:00'),
+        )
+        .toBeVisible()
+      await panel.getByRole('button', { name: 'Compare plots' }).click()
+      await expect
+        .poll(() => router.state.location.search)
+        .toMatchObject({ panel: 'compare', compare: 'job-split-earlier' })
+    })
+
+    it('compares plots that the filters show, or else any', async () => {
+      dayEarlierRun()
+      const open = async (dims: string) => {
+        const { router, ...screen } = await renderDetailPage(
+          'job-split-007',
+          `?panel=compare&with=job-split-earlier&dims=${dims}`,
+        )
+        await screen.getByRole('button', { name: 'Compare plots' }).click()
+        const dialog = screen.getByRole('dialog')
+        await expect.element(dialog).toBeInTheDocument()
+        const { plot } = router.state.location.search as { plot?: string }
+        await screen.unmount()
+        return plot
+      }
+      // The one whose valid time the other run has as well.
+      expect(await open('step%3D12')).toBe('map_plot:77')
+      // No plot has this step.
+      expect(await open('step%3D7')).toBe('map_plot:4b')
+    })
+
+    it('takes the run named in the address, whichever schedule it is of', async () => {
+      dayEarlierRun()
+      serveSchedules([mockSchedule('Daily', 'def-007')], {
+        Daily: [mockScheduleRun('job-split-007', '21')],
+      })
+      const screen = await renderDetailPage(
+        'job-split-007',
+        '?panel=compare&with=job-split-earlier',
+      )
+      const panel = screen.getByRole('region', {
+        name: 'Compare this run with',
+      })
+      const facts = panel.getByRole('group', { name: 'Run B' })
+      await expect.element(facts.getByText('2026-12-18 00:00')).toBeVisible()
+      await expect.element(facts.getByText('Started')).toBeVisible()
+      await expect
+        .element(panel.getByRole('button', { name: 'Compare plots' }))
+        .toBeEnabled()
+    })
+
+    it('opens a comparison from the address and leaves it on close', async () => {
+      dayEarlierRun()
+      const screen = await renderDetailPage(
+        'job-split-007',
+        '?compare=job-split-earlier&plot=map_plot%3A5e',
+      )
+      // Valid time of step 24 is step 48 of the earlier run, which has none.
+      await expect.element(shownOn(screen, 'A', 'step 24')).toBeVisible()
+      await expect.element(shownOn(screen, 'B', 'step 24')).toBeVisible()
+      await expect.element(screen.getByText('24 h earlier')).toBeVisible()
+
+      await userEvent.keyboard('{Escape}')
+      await expect.poll(() => screen.getByRole('dialog').query()).toBeNull()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(screen.getByRole('dialog').query()).toBeNull()
+    })
+
+    it('opens at the same step when a base time is unknown', async () => {
+      dayEarlierRun()
+      injectMockExecution({
+        ...splitPlotExecution,
+        run_id: 'job-split-unknown',
+        status: 'completed',
+        resolution: null,
+      })
+      const screen = await renderDetailPage(
+        'job-split-007',
+        '?compare=job-split-unknown&plot=map_plot%3A5e',
+      )
+      await expect.element(shownOn(screen, 'B', 'step 24')).toBeVisible()
+      expect(screen.getByText(/ h (earlier|later)$/).query()).toBeNull()
+    })
+
+    it('opens at the same step when two runs share no valid time, and stops comparing', async () => {
+      dayEarlierRun()
+      injectMockExecution({
+        ...splitPlotExecution,
+        run_id: 'job-split-week',
+        status: 'completed',
+        blueprint_version: splitPlotExecution.blueprint_version + 1,
+        resolution: { source: { base_time: '2026-12-12T00:00:00+00:00' } },
+      })
+      const { router, ...screen } = await renderDetailPage(
+        'job-split-007',
+        '?compare=job-split-week',
+      )
+      const bar = screen.getByRole('group', { name: 'Comparison', exact: true })
+      await expect.element(shownOn(screen, 'B', 'step 0')).toBeVisible()
+      await expect.element(screen.getByText('168 h earlier')).toBeVisible()
+
+      await bar.getByRole('button', { name: 'Stop comparing' }).click()
+      await expect.poll(() => bar.query()).toBeNull()
+      expect(router.state.location.search).not.toHaveProperty('compare')
+      await expect.element(screen.getByRole('dialog')).toBeInTheDocument()
+    })
+
+    it('says when there is nothing to compare with', async () => {
+      injectMockExecution(splitPlotExecution)
+      const screen = await renderDetailPage('job-split-007')
+      await screen.getByRole('button', { name: 'View' }).first().click()
+      await screen
+        .getByRole('button', { name: 'Compare with another attempt or run' })
+        .click()
+      await expect
+        .element(
+          screen.getByText(
+            'There is no other completed run to compare with yet.',
+          ),
+        )
+        .toBeVisible()
+    })
 
     it('cannot stop the latest attempt from an earlier one that still runs', async () => {
       const run = getExecution('job-running-002')!
@@ -555,6 +1306,21 @@ describe('RunDetailPage Integration', () => {
   })
 
   describe('outputs panel', () => {
+    it('says that PDF plots are not stored, only where there are any', async () => {
+      const screen = await renderDetailPage('job-completed-001')
+      await expect
+        .element(screen.getByText(/^PDF plots are not stored/))
+        .toBeVisible()
+      await screen.unmount()
+
+      injectMockExecution({ ...splitPlotExecution, status: 'completed' })
+      const other = await renderDetailPage('job-split-007')
+      await expect
+        .element(other.getByRole('button', { name: 'View' }).first())
+        .toBeVisible()
+      expect(other.getByText(/^PDF plots are not stored/).query()).toBeNull()
+    })
+
     it('shows available output count for completed job with outputs', async () => {
       const screen = await renderDetailPage('job-completed-001')
       // 4 outputs total: 3 previewable (grid) + 1 GRIB sink marker (shown in
@@ -764,6 +1530,27 @@ describe('RunDetailPage Integration', () => {
       await expect
         .element(header('2t · step 12'), { timeout: 3000 })
         .toBeVisible()
+    })
+
+    it('opens the plot in the address, which then follows the viewer', async () => {
+      injectMockExecution(splitPlotExecution)
+      const { router, ...screen } = await renderDetailPage(
+        'job-split-007',
+        '?plot=map_plot%3A5e',
+      )
+      await expect
+        .element(
+          screen.getByRole('dialog', { name: 'map_plot · msl · step 24' }),
+        )
+        .toBeInTheDocument()
+      await userEvent.keyboard('{Home}')
+      await expect
+        .poll(() => router.state.location.search)
+        .toEqual({ plot: 'map_plot:4b' })
+
+      await userEvent.keyboard('{Escape}')
+      await expect.poll(() => screen.getByRole('dialog').query()).toBeNull()
+      expect(router.state.location.search).toEqual({})
     })
 
     it('keeps viewer keys working on its focused buttons and timeline', async () => {

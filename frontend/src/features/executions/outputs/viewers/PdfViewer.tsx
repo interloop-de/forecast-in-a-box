@@ -9,28 +9,18 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  SkipBack,
-  SkipForward,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { downloadAction } from '../actions/download'
 import { outputTitle } from '../dims'
 import { useJobResultBlob } from '../useJobResult'
 import { pdfjs } from './pdfjs'
-import { kbdBadge, viewerHeaderBtn } from './viewerHeaderBtn'
+import { viewerHeaderBtn } from './viewerHeaderBtn'
+import { ViewerHeader, ViewerHeaderDivider } from './ViewerHeader'
 import { useDialogFocus } from './useDialogFocus'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { ViewerProps } from '../types'
 import { createLogger } from '@/lib/logger'
 import { showToast } from '@/lib/toast'
-import { cn } from '@/lib/utils'
 
 const log = createLogger('PdfViewer')
 const MIN_SCALE = 0.5
@@ -179,6 +169,7 @@ export default function PdfViewer({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label={outputTitle(item)}
       data-output-viewer
       tabIndex={-1}
       className="fixed inset-0 z-50 flex flex-col bg-black/85 outline-none"
@@ -187,116 +178,60 @@ export default function PdfViewer({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <header
-        className="relative flex items-center gap-4 border-b border-white/10 px-4 py-2 text-white"
-        onClick={(e) => e.stopPropagation()}
+      <ViewerHeader
+        title={outputTitle(item)}
+        item={item}
+        adapter={adapter}
+        onClose={onClose}
+        onPrev={onPrev}
+        onNext={onNext}
+        navIndex={navIndex}
       >
-        <span className="truncate font-mono text-sm text-white/80">
-          {outputTitle(item)}
+        <button
+          type="button"
+          aria-label={t('outputs.viewer.previousPage')}
+          className={viewerHeaderBtn}
+          onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+          disabled={pageNumber <= 1}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="min-w-12 text-center font-mono text-sm tabular-nums">
+          {t('outputs.viewer.pageOfTotal', {
+            page: pageNumber,
+            total: totalPages || '?',
+          })}
         </span>
-        {navIndex && (
-          <div className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center gap-1">
-            <button
-              type="button"
-              aria-label={t('outputs.viewer.previousOutput')}
-              className={cn(
-                viewerHeaderBtn,
-                'pointer-events-auto w-auto gap-1 px-1.5',
-              )}
-              onClick={onPrev}
-              disabled={!onPrev}
-            >
-              <SkipBack className="h-4 w-4" />
-              <kbd className={kbdBadge}>←</kbd>
-            </button>
-            <span className="min-w-10 text-center font-mono text-sm tabular-nums">
-              {navIndex.current} / {navIndex.total}
-            </span>
-            <button
-              type="button"
-              aria-label={t('outputs.viewer.nextOutput')}
-              className={cn(
-                viewerHeaderBtn,
-                'pointer-events-auto w-auto gap-1 px-1.5',
-              )}
-              onClick={onNext}
-              disabled={!onNext}
-            >
-              <kbd className={kbdBadge}>→</kbd>
-              <SkipForward className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.previousPage')}
-            className={viewerHeaderBtn}
-            onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
-            disabled={pageNumber <= 1}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="min-w-12 text-center font-mono text-sm tabular-nums">
-            {t('outputs.viewer.pageOfTotal', {
-              page: pageNumber,
-              total: totalPages || '?',
-            })}
-          </span>
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.nextPage')}
-            className={viewerHeaderBtn}
-            onClick={() =>
-              setPageNumber((p) => Math.min(totalPages || p, p + 1))
-            }
-            disabled={pageNumber >= totalPages}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="h-5 w-px bg-white/15" />
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.zoomOut')}
-            className={viewerHeaderBtn}
-            onClick={zoomOut}
-          >
-            <ZoomOut className="h-4 w-4" />
-          </button>
-          <span className="min-w-12 text-center font-mono text-sm tabular-nums">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.zoomIn')}
-            className={viewerHeaderBtn}
-            onClick={zoomIn}
-          >
-            <ZoomIn className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="h-5 w-px bg-white/15" />
         <button
           type="button"
-          aria-label={downloadAction.label(t)}
+          aria-label={t('outputs.viewer.nextPage')}
           className={viewerHeaderBtn}
-          onClick={() =>
-            void downloadAction.run(item, { resolvedAdapter: adapter })
-          }
+          onClick={() => setPageNumber((p) => Math.min(totalPages || p, p + 1))}
+          disabled={pageNumber >= totalPages}
         >
-          <Download className="h-4 w-4" />
+          <ChevronRight className="h-4 w-4" />
         </button>
+        <ViewerHeaderDivider />
         <button
           type="button"
-          aria-label={t('outputs.viewer.close')}
+          aria-label={t('outputs.viewer.zoomOut')}
           className={viewerHeaderBtn}
-          onClick={onClose}
+          onClick={zoomOut}
         >
-          <X className="h-4 w-4" />
+          <ZoomOut className="h-4 w-4" />
         </button>
-      </header>
+        <span className="min-w-12 text-center font-mono text-sm tabular-nums max-sm:hidden">
+          {Math.round(scale * 100)}%
+        </span>
+        <button
+          type="button"
+          aria-label={t('outputs.viewer.zoomIn')}
+          className={viewerHeaderBtn}
+          onClick={zoomIn}
+        >
+          <ZoomIn className="h-4 w-4" />
+        </button>
+      </ViewerHeader>
 
       <div
         className="flex-1 overflow-auto p-6"

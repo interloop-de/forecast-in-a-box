@@ -14,12 +14,13 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   CircleStop,
+  FlaskConical,
   Loader2,
   MoreVertical,
   Pencil,
   RotateCcw,
-  Settings2,
   Trash2,
+  Workflow,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { JobStatus } from '@/api/types/job.types'
@@ -42,6 +43,8 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { TryVariationMenu } from '@/features/schedules/components/TryVariationMenu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,6 +69,8 @@ interface RunStatusHeaderProps {
   onDelete: () => void
   /** Open the fable's source configuration in the builder. */
   onEditConfig?: () => void
+  /** Open the workflow of a scheduled run without its schedule. */
+  onTryVariation?: () => void
   /** Open the run-metadata edit dialog (name, description, tags). */
   onEditMetadata?: () => void
   isRestartPending: boolean
@@ -76,6 +81,8 @@ interface RunStatusHeaderProps {
   plannedBlockCount?: number | null
   /** Shown after the run id, e.g. the attempt history. */
   idLineExtra?: ReactNode
+  /** Full-width line: the run's place in its schedule. */
+  series?: ReactNode
   /** Why Stop, Restart and Delete are off, e.g. an earlier attempt is on screen. */
   lockedReason?: string
 }
@@ -236,6 +243,7 @@ export function RunStatusHeader({
   onStop,
   onDelete,
   onEditConfig,
+  onTryVariation,
   onEditMetadata,
   isRestartPending,
   isStopPending,
@@ -243,9 +251,10 @@ export function RunStatusHeader({
   completedBlockCount,
   plannedBlockCount,
   idLineExtra,
+  series,
   lockedReason,
 }: RunStatusHeaderProps) {
-  const { t } = useTranslation(['executions', 'journal'])
+  const { t } = useTranslation(['executions', 'journal', 'schedules'])
   const [deleteOpen, setDeleteOpen] = useState(false)
   const terminal = isTerminalStatus(status)
   const elapsed = useElapsedTime(createdAt, terminal)
@@ -307,7 +316,6 @@ export function RunStatusHeader({
             className={cn(
               'rounded-full px-2.5 py-0.5 text-sm font-medium',
               getStatusBadgeClasses(status),
-              status === 'stopping' && 'animate-pulse',
             )}
           >
             {t(`status.${status}`)}
@@ -359,15 +367,19 @@ export function RunStatusHeader({
 
           {/* Surfaced as a button where there's room; in the menu otherwise. */}
           {onEditConfig && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onEditConfig}
-              className="hidden lg:inline-flex"
-            >
-              <Settings2 className="mr-1.5 h-4 w-4" />
-              {t('actions.editConfiguration')}
-            </Button>
+            <ButtonGroup className="hidden lg:flex">
+              <Button variant="outline" size="sm" onClick={onEditConfig}>
+                <Workflow className="mr-1.5 h-4 w-4" />
+                {t('actions.editConfiguration')}
+              </Button>
+              {onTryVariation && (
+                <TryVariationMenu
+                  variant="outline"
+                  size="sm"
+                  onSelect={onTryVariation}
+                />
+              )}
+            </ButtonGroup>
           )}
 
           <DropdownMenu>
@@ -393,8 +405,17 @@ export function RunStatusHeader({
                   onClick={onEditConfig}
                   className="whitespace-nowrap lg:hidden"
                 >
-                  <Settings2 className="mr-2 h-4 w-4" />
+                  <Workflow className="mr-2 h-4 w-4" />
                   {t('actions.editConfiguration')}
+                </DropdownMenuItem>
+              )}
+              {onTryVariation && (
+                <DropdownMenuItem
+                  onClick={onTryVariation}
+                  className="whitespace-nowrap lg:hidden"
+                >
+                  <FlaskConical className="mr-2 h-4 w-4" />
+                  {t('schedules:variation.try')}
                 </DropdownMenuItem>
               )}
               {/* Only finished runs can be deleted; active ones are stopped. */}
@@ -428,6 +449,7 @@ export function RunStatusHeader({
           </AlertDialog>
         </div>
       </div>
+      {series}
 
       {stoppedAt !== null && (
         <P className="text-sm text-muted-foreground">

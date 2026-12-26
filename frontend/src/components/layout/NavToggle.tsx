@@ -22,7 +22,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { Link, useParams, useRouterState } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useFableRetrieve } from '@/api/hooks/useFable'
 import { useJobStatus } from '@/api/hooks/useJobs'
@@ -72,7 +72,11 @@ const activeItemClass =
 function RunNavItem({ jobId }: { jobId: string }) {
   const { data: jobData } = useJobStatus(jobId)
   const { data: fableData } = useFableRetrieve(jobData?.blueprint_id)
-  const label = fableData?.display_name?.trim() || jobId.slice(0, 8)
+  // The last name stays until the next run has one, so the bar keeps its width.
+  const [held, setHeld] = useState('')
+  const name = fableData?.display_name?.trim()
+  if (name && name !== held) setHeld(name)
+  const label = name || (!fableData && held) || jobId.slice(0, 8)
 
   return (
     <span className="flex min-w-0 items-center">

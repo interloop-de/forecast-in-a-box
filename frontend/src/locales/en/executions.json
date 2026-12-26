@@ -139,6 +139,7 @@
     "now": "Time now: {{time}} {{zone}}"
   },
   "outputs": {
+    "pdfNotKept": "PDF plots are not stored with the run. They can be gone after a server restart, so download the ones you need. PNG and SVG plots are stored, up to a size limit.",
     "generated": "Generated",
     "pending": "Pending",
     "notProduced": "Not produced",
@@ -217,6 +218,9 @@
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
       "resetZoom": "Fit to screen",
+      "imageLoading": "Loading plot...",
+      "imageFailed": "This plot could not be loaded.",
+      "retry": "Try again",
       "close": "Close",
       "previousPage": "Previous page",
       "nextPage": "Next page",
@@ -236,6 +240,47 @@
       "dimensions": "Output coordinates",
       "spaceKey": "Space",
       "timeline": "Forecast steps"
+    },
+    "compare": {
+      "trigger": "Compare",
+      "triggerLabel": "Compare with another attempt or run",
+      "toolbar": "Comparison",
+      "stop": "Stop comparing",
+      "attempts": "Attempts of this run",
+      "otherRun": "Other run",
+      "runOn": "Run on side {{side}}",
+      "plot": "Plot",
+      "download": "Download plot {{side}}",
+      "steps": "Steps of side {{side}}",
+      "baseTime": "Base time {{time}}",
+      "started": "Started {{time}}",
+      "valid": "Valid {{time}}",
+      "earlier": "{{hours}} h earlier",
+      "later": "{{hours}} h later",
+      "layoutLabel": "Layout",
+      "modes": {
+        "side": "Side by side",
+        "swipe": "Swipe",
+        "flicker": "Flicker"
+      },
+      "link": "Link steps",
+      "linkedHint": "Both sides step together and stay as far apart as they are now",
+      "unlinkedHint": "Each side steps on its own",
+      "alone": "The other side has no plot to go with this one. Picking it unlinks the steps.",
+      "openOnMap": "Compare on the map",
+      "workflowDiffers": "Workflow differs",
+      "workflowDiffersFrom": "Workflow differs (A → B)",
+      "workflowGone": "One of the workflows no longer exists.",
+      "loading": "{{name}}: loading...",
+      "gone": "{{name}}: no longer available.",
+      "loadFailed": "{{name}}: could not be loaded.",
+      "noMatch": "{{name}}: no such plot. Pick one below.",
+      "otherParam": "{{name}}: shows {{params}}. Pick a plot below.",
+      "notRetained": "{{name}}: this plot was not kept.",
+      "notProduced": "{{name}}: this plot was not produced.",
+      "pending": "{{name}}: this plot is not ready yet.",
+      "divider": "Comparison divider",
+      "flickerHint": "Click the plot or press F to flip between A and B"
     },
     "adapters": {
       "generic": {
@@ -478,7 +523,16 @@
     "page": "Page {{current}} of {{total}}"
   },
   "series": {
-    "openSchedule": "Open schedule"
+    "title": "Runs of this schedule",
+    "openSchedule": "Open schedule",
+    "startedLate": "started {{count}} min later",
+    "previous": "Previous run of this schedule",
+    "next": "Next run of this schedule",
+    "nextAt": "Next run {{time}}",
+    "scheduledFor": "Scheduled for {{time}}",
+    "baseTime": "Base time {{time}}",
+    "pickPrevious": "Compare with the run before",
+    "pickNext": "Compare with the run after"
   },
   "attempts": {
     "title": "Attempts",
@@ -489,6 +543,7 @@
     "failedCount_other": "· {{count}} failed",
     "viewing": "Viewing attempt {{number}} of {{total}}",
     "backToLatest": "Back to latest",
+    "compareLatest": "Compare with latest",
     "latest": "latest",
     "show": "Show attempt {{number}}",
     "lockedActions": "Stop, Restart and Delete act on the latest attempt. Go back to the latest attempt to use them.",
@@ -507,7 +562,25 @@
   },
   "compareRuns": {
     "open": "Compare with other runs",
-    "loading": "Loading runs..."
+    "title": "Compare this run with",
+    "plots": "Compare plots",
+    "map": "Compare on the map",
+    "loading": "Loading runs...",
+    "pickOne": "Pick a run to compare with",
+    "pickRecent": "Pick a recent run to compare with",
+    "pickA": "Pick a run for side A",
+    "noneYet": "No run picked yet",
+    "noFurther": "No completed run on this side",
+    "factsOf": "Run {{side}}",
+    "noPlots": "At least one of these runs has no plots that can be read",
+    "noGrib": "At least one of these runs has no stored GRIB output",
+    "thisRun": "This run",
+    "baseTime": "Base time",
+    "scheduled": "Scheduled for",
+    "started": "Started",
+    "unknown": "unknown",
+    "moreChanges": "+{{count}}",
+    "empty": "There is no other completed run to compare with yet."
   },
   "runHint": {
     "name": "Name",

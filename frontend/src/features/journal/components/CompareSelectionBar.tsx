@@ -8,67 +8,48 @@
  * does it submit to any jurisdiction.
  */
 
-import { useState } from 'react'
-import { Columns2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from '@tanstack/react-router'
 import type { ForecastRunViewModel } from '@/features/journal/types'
-import { buildRunPairComparison } from '@/features/visualise/compare-runs'
+import { CompareActions } from '@/features/executions/components/CompareActions'
+import { ComparedRuns } from '@/features/executions/components/ComparedRuns'
+import { useRunsWithBaseTime } from '@/features/executions/hooks/useRunsWithBaseTime'
+import { newestFirst } from '@/features/executions/utils/run-comparison'
 import { Button } from '@/components/ui/button'
-import { showToast } from '@/lib/toast'
 
 interface CompareSelectionBarProps {
   selectedRuns: ReadonlyArray<ForecastRunViewModel>
   onClear: () => void
 }
 
-/** Sits under a run list's search header: two ticked runs open in Visualise. */
+/** Sits under a run list's search header: two ticked runs open side by side. */
 export function CompareSelectionBar({
   selectedRuns,
   onClear,
 }: CompareSelectionBarProps) {
   const { t } = useTranslation('journal')
-  const navigate = useNavigate()
-  const [comparing, setComparing] = useState(false)
-
-  async function compare() {
-    if (selectedRuns.length !== 2) return
-    setComparing(true)
-    try {
-      const result = await buildRunPairComparison(
-        selectedRuns[0],
-        selectedRuns[1],
-      )
-      if (!result.ok) {
-        showToast.error(t('compare.noOutput'))
-        return
-      }
-      void navigate({ to: '/visualise', search: result.search })
-    } finally {
-      setComparing(false)
-    }
-  }
+  const answer = useRunsWithBaseTime(selectedRuns.map((run) => run.runId))
+  const runs = newestFirst(answer.runs)
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-2 text-sm text-muted-foreground">
-      <span>
-        {selectedRuns.length > 0
-          ? t('compare.selectedCount', { count: selectedRuns.length })
-          : t('compare.selectTwoHint')}
-      </span>
+    <div className="-mt-6 flex flex-wrap items-center gap-3 border-b border-border px-4 py-2 text-sm text-muted-foreground sm:px-6">
+      <CompareActions runs={runs} emptyReason={t('compare.selectTwoHint')} />
       <Button
         size="sm"
-        variant="outline"
-        disabled={selectedRuns.length !== 2 || comparing}
-        onClick={() => void compare()}
+        variant="ghost"
+        disabled={runs.length === 0}
+        onClick={onClear}
       >
-        <Columns2 className="mr-1.5 h-4 w-4" />
-        {t('compare.compareSelected')}
+        {t('compare.clear')}
       </Button>
-      {selectedRuns.length > 0 && (
-        <Button size="sm" variant="ghost" onClick={onClear}>
-          {t('compare.clear')}
-        </Button>
+      {runs.length === 0 ? (
+        <span>{t('compare.selectTwoHint')}</span>
+      ) : (
+        <>
+          <span className="tabular-nums">
+            {t('compare.selectedCount', { count: runs.length })}
+          </span>
+          <ComparedRuns runs={runs} />
+        </>
       )}
     </div>
   )

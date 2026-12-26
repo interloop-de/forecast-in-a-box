@@ -74,6 +74,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(1)}
         viewed={1}
         onSelect={() => {}}
+        onCompare={() => {}}
       />,
     )
     await new Promise((r) => setTimeout(r, 200))
@@ -88,6 +89,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(3)}
         viewed={3}
         onSelect={() => {}}
+        onCompare={() => {}}
       />,
     )
     await expect
@@ -102,15 +104,16 @@ describe('RunAttemptTimeline', () => {
         latest={latest(12)}
         viewed={12}
         onSelect={() => {}}
+        onCompare={() => {}}
       />,
     )
     const trigger = screen.getByRole('button', { name: /12 attempts/ })
     await expect.element(trigger).toBeVisible()
     await expect.element(screen.getByText('+7')).toBeInTheDocument()
     // The latest attempt comes from the page: no second request for it.
-    expect([...new Set(requested)].sort((a, b) => a - b)).toEqual([
-      8, 9, 10, 11,
-    ])
+    await expect
+      .poll(() => [...new Set(requested)].sort((x, y) => x - y))
+      .toEqual([8, 9, 10, 11])
 
     await trigger.click()
     await expect.element(screen.getByText('Attempt 1')).toBeInTheDocument()
@@ -124,6 +127,21 @@ describe('RunAttemptTimeline', () => {
       .toBeVisible()
   })
 
+  it('marks a running attempt like the timelines do', async () => {
+    const screen = await renderWithProviders(
+      <RunAttemptTimeline
+        jobId="run-1"
+        latest={{ ...latest(2), status: 'running' }}
+        viewed={2}
+        onSelect={() => {}}
+        onCompare={() => {}}
+      />,
+    )
+    const chip = screen.getByRole('button', { name: 'Show attempt 2' })
+    await expect.element(chip).toBeVisible()
+    expect(chip.element().querySelector('.run-mark-working')).not.toBeNull()
+  })
+
   it('selects an attempt from its chip and from the history', async () => {
     const onSelect = vi.fn()
     const screen = await renderWithProviders(
@@ -132,6 +150,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(3)}
         viewed={3}
         onSelect={onSelect}
+        onCompare={() => {}}
       />,
     )
     await screen.getByRole('button', { name: 'Show attempt 2' }).click()
@@ -150,6 +169,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(3)}
         viewed={2}
         onSelect={onSelect}
+        onCompare={() => {}}
       />,
     )
     await expect
@@ -169,6 +189,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(3)}
         viewed={3}
         onSelect={() => {}}
+        onCompare={() => {}}
       />,
     )
     await expect
@@ -194,6 +215,7 @@ describe('RunAttemptTimeline', () => {
         latest={latest(4)}
         viewed={4}
         onSelect={() => {}}
+        onCompare={() => {}}
       />,
     )
     await screen.getByRole('button', { name: /4 attempts/ }).click()

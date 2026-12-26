@@ -116,9 +116,7 @@
     "selectTwoHint": "Tick two completed runs to compare them",
     "selectedCount_one": "{{count}} run selected",
     "selectedCount_other": "{{count}} runs selected",
-    "clear": "Clear",
-    "compareSelected": "Compare selected",
-    "noOutput": "Neither run has a stored GRIB output to show on the map"
+    "clear": "Clear"
   },
   "series": {
     "count_one": "{{count}} run",

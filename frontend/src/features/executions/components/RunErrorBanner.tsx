@@ -24,7 +24,7 @@ import {
   Download,
   RotateCcw,
   ScrollText,
-  Settings,
+  Workflow,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -161,7 +161,7 @@ export function RunErrorBanner({
             onClick={onEditConfig}
             disabled={!canEditConfig}
           >
-            <Settings className="mr-1.5 h-4 w-4" />
+            <Workflow className="mr-1.5 h-4 w-4" />
             {t('actions.editConfiguration')}
           </Button>
         </div>

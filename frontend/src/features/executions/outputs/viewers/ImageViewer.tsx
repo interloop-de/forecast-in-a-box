@@ -8,27 +8,23 @@
  * does it submit to any jurisdiction.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Download,
-  Lock,
-  LockOpen,
-  Maximize2,
-  SkipBack,
-  SkipForward,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react'
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import { Lock, LockOpen, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { downloadAction } from '../actions/download'
 import { outputTitle } from '../dims'
 import { useJobResultBlob } from '../useJobResult'
-import { kbdBadge, viewerHeaderBtn } from './viewerHeaderBtn'
+import { viewerHeaderBtn } from './viewerHeaderBtn'
+import { ViewerHeader, ViewerHeaderDivider } from './ViewerHeader'
 import { useDialogFocus } from './useDialogFocus'
-import type { ViewerProps } from '../types'
+import type { OutputItem, ViewerProps } from '../types'
+import { CompareSideBadge } from '@/features/executions/components/CompareSideBadge'
 import { useHoldPan } from '@/hooks/useHoldPan'
-import { showToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
 const MIN_SCALE = 0.05
@@ -44,15 +40,34 @@ const MAX_WHEEL_DELTA = 100
 const PIXELATED_FROM = 2
 // Gap kept around a fitted image.
 const FIT_MARGIN_PX = 24
+// Pointer travel that turns a press into a pan.
+const CLICK_SLOP_PX = 3
+// Share of the stage one arrow key moves the swipe divider.
+const SWIPE_KEY_STEP = 0.02
+
+const LAYER_CLASS = 'pointer-events-none absolute inset-0 overflow-hidden'
 
 interface Point {
   x: number
   y: number
 }
 
+interface Size {
+  width: number
+  height: number
+}
+
+/** Area one image is centred in; `left` and `top` in client coordinates. */
+interface Pane extends Size {
+  left: number
+  top: number
+}
+
 interface Marquee {
   start: Point
   end: Point
+  /** Pane the drag started in; `left` relative to the stage. */
+  pane: Size & { left: number }
 }
 
 /** `scale` is screen px per image px; `offset` moves the image center. */
@@ -61,9 +76,20 @@ interface View {
   offset: Point
 }
 
-interface Size {
-  width: number
-  height: number
+interface Shown {
+  url: string
+  size: Size
+  /** Output and type the image belongs to. */
+  frame: string
+}
+
+interface Drag {
+  /** Pointer position minus the offset at the press. */
+  x: number
+  y: number
+  from: Point
+  onImage: boolean
+  moved: boolean
 }
 
 export default function ImageViewer({
@@ -74,22 +100,43 @@ export default function ImageViewer({
   onNext,
   navIndex,
   footer,
+  compare,
 }: ViewerProps) {
   const { t } = useTranslation('executions')
-  const [shownUrl, setShownUrl] = useState<string | null>(null)
-  const [imageSize, setImageSize] = useState<Size | null>(null)
   const [view, setView] = useState<View>({ scale: 1, offset: { x: 0, y: 0 } })
   const [marquee, setMarquee] = useState<Marquee | null>(null)
   const [dragging, setDragging] = useState(false)
   // Keep the zoomed region when stepping, like a flip-book.
   const [keepView, setKeepView] = useState(true)
-  const dragRef = useRef<Point | null>(null)
+  // Swipe divider as a share of the stage width.
+  const [swipe, setSwipe] = useState(0.5)
+  // Flicker shows side B.
+  const [flipped, setFlipped] = useState(false)
+  const dragRef = useRef<Drag | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
-  const shownUrlRef = useRef<string | null>(null)
-  const imageSizeRef = useRef<Size | null>(null)
+  const sizeRef = useRef<Size | null>(null)
   const keepViewRef = useRef(keepView)
   keepViewRef.current = keepView
   const { scale, offset } = view
+
+  const active = compare?.active
+  const mode = active?.mode ?? null
+  const other = active?.item ?? null
+  const split = mode === 'side'
+  const splitRef = useRef(split)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+
+  /** Pane under `clientX`: half the stage per side when side by side. */
+  const paneAt = useCallback((clientX?: number): Pane | null => {
+    const rect = stageRef.current?.getBoundingClientRect()
+    if (!rect) return null
+    const { left, top, width, height } = rect
+    if (!splitRef.current) return { left, top, width, height }
+    const half = width / 2
+    const right = clientX !== undefined && clientX >= left + half
+    return { left: left + (right ? half : 0), top, width: half, height }
+  }, [])
 
   // SVG needs an explicit mime tag — `<img>` strict-checks it where it
   // sniffs raster. For raster, trust item.mimeType when the adapter
@@ -102,60 +149,51 @@ export default function ImageViewer({
         : (adapter.mimeTypes[0] ?? 'image/png')
 
   // Shared cache — the grid thumbnail for this same output reuses this blob.
-  const { data, error } = useJobResultBlob(
-    item.jobId,
-    item.taskId,
-    true,
-    item.attempt,
+  const ownQuery = useJobResultBlob(item.jobId, item.taskId, true, item.attempt)
+
+  const otherQuery = useJobResultBlob(
+    (other ?? item).jobId,
+    (other ?? item).taskId,
+    other !== null,
+    (other ?? item).attempt,
   )
-  const blob = data?.blob
-
-  // Swap images only once the next one is decoded.
-  useEffect(() => {
-    if (!blob) return
-    const url = URL.createObjectURL(new Blob([blob], { type: renderMime }))
-    const probe = new Image()
-    probe.src = url
-    let cancelled = false
-    void probe
-      .decode()
-      .catch(() => undefined)
-      .then(() => {
-        // Revoke after decode; earlier logs a failed load.
-        if (cancelled) {
-          URL.revokeObjectURL(url)
-          return
-        }
-        if (shownUrlRef.current) URL.revokeObjectURL(shownUrlRef.current)
-        shownUrlRef.current = url
-        const size = { width: probe.naturalWidth, height: probe.naturalHeight }
-        const prev = imageSizeRef.current
-        const stage = stageRef.current
-        imageSizeRef.current = size
-        setShownUrl(url)
-        setImageSize(size)
-        setView((v) =>
-          keepViewRef.current && prev
-            ? carryView(v, stage, prev, size)
-            : fitView(stage, size),
-        )
-        setMarquee(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [blob, renderMime])
-
-  useEffect(
-    () => () => {
-      if (shownUrlRef.current) URL.revokeObjectURL(shownUrlRef.current)
+  // Both sides step together: each keeps its image until the other one is here.
+  const sideA = useDecodedImage({
+    item,
+    query: ownQuery,
+    mime: renderMime,
+    isHeld: other !== null && otherQuery.isPending,
+    resetKey: '',
+    onSwap: (prev, size) => {
+      sizeRef.current = size
+      setView((v) =>
+        keepViewRef.current && prev
+          ? carryView(v, paneAt(), prev, size)
+          : fitView(paneAt(), size),
+      )
+      setMarquee(null)
     },
-    [],
-  )
+  })
+  // Another run or attempt starts empty.
+  const sideB = useDecodedImage({
+    item: other,
+    query: otherQuery,
+    mime: other?.mimeType.startsWith('image/') ? other.mimeType : renderMime,
+    isHeld: ownQuery.isPending,
+    resetKey: other ? `${other.jobId}:${other.attempt}` : '',
+  })
+  const a = sideA.shown
+  const b = sideB.shown
 
-  useEffect(() => {
-    if (error) showToast.error(error.message)
-  }, [error])
+  // A fitted image follows its pane as the stage splits or joins.
+  useLayoutEffect(() => {
+    if (splitRef.current === split) return
+    const before = fitView(paneAt(), sizeRef.current)
+    splitRef.current = split
+    setView((v) =>
+      isSameView(v, before) ? fitView(paneAt(), sizeRef.current) : v,
+    )
+  }, [split, paneAt])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -169,17 +207,20 @@ export default function ImageViewer({
         case '-':
           return setView((v) => zoomAt(v, 1 / ZOOM_STEP, center))
         case '0':
-          return setView(fitView(stageRef.current, imageSizeRef.current))
+          return setView(fitView(paneAt(), sizeRef.current))
         case '1':
           return setView((v) => zoomAt(v, 1 / v.scale, center))
         case 'l':
         case 'L':
           return setKeepView((k) => !k)
+        case 'f':
+        case 'F':
+          if (modeRef.current === 'flicker') setFlipped((f) => !f)
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [onClose, paneAt])
 
   const pan = useCallback(
     (dx: number, dy: number) =>
@@ -191,6 +232,19 @@ export default function ImageViewer({
   )
   useHoldPan(pan, { arrows: false })
 
+  /** Pointer position relative to the centre of the pane under it. */
+  const anchorAt = useCallback(
+    (e: { clientX: number; clientY: number }): Point => {
+      const pane = paneAt(e.clientX)
+      if (!pane) return { x: 0, y: 0 }
+      return {
+        x: e.clientX - pane.left - pane.width / 2,
+        y: e.clientY - pane.top - pane.height / 2,
+      }
+    },
+    [paneAt],
+  )
+
   // Native listener: React's onWheel is passive.
   useEffect(() => {
     const stage = stageRef.current
@@ -199,17 +253,12 @@ export default function ImageViewer({
       e.preventDefault()
       const rate = e.ctrlKey ? PINCH_ZOOM_RATE : WHEEL_ZOOM_RATE
       const delta = clamp(wheelPixels(e), -MAX_WHEEL_DELTA, MAX_WHEEL_DELTA)
-      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-      setView((v) =>
-        zoomAt(v, Math.exp(-delta * rate), {
-          x: e.clientX - rect.left - rect.width / 2,
-          y: e.clientY - rect.top - rect.height / 2,
-        }),
-      )
+      const anchor = anchorAt(e)
+      setView((v) => zoomAt(v, Math.exp(-delta * rate), anchor))
     }
     stage.addEventListener('wheel', onWheel, { passive: false })
     return () => stage.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [anchorAt])
 
   const stageLocal = (e: { clientX: number; clientY: number }): Point => {
     const rect = stageRef.current?.getBoundingClientRect()
@@ -221,41 +270,48 @@ export default function ImageViewer({
     (e: React.MouseEvent) => {
       // Shift starts a marquee zoom; otherwise begin pan.
       if (e.shiftKey) {
+        const pane = paneAt(e.clientX)
+        if (!pane) return
         const p = stageLocal(e)
-        setMarquee({ start: p, end: p })
+        setMarquee({
+          start: p,
+          end: p,
+          pane: { ...pane, left: pane.left - (e.clientX - p.x) },
+        })
         return
       }
       dragRef.current = {
         x: e.clientX - offset.x,
         y: e.clientY - offset.y,
+        from: offset,
+        onImage: e.target instanceof HTMLImageElement,
+        moved: false,
       }
       setDragging(true)
     },
-    [offset],
+    [offset, paneAt],
   )
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
       if (marquee) {
-        setMarquee({ start: marquee.start, end: stageLocal(e) })
+        setMarquee({ ...marquee, end: stageLocal(e) })
         return
       }
       const drag = dragRef.current
       if (!drag) return
-      setView((v) => ({
-        ...v,
-        offset: { x: e.clientX - drag.x, y: e.clientY - drag.y },
-      }))
+      const next = { x: e.clientX - drag.x, y: e.clientY - drag.y }
+      drag.moved ||=
+        Math.abs(next.x - drag.from.x) + Math.abs(next.y - drag.from.y) >
+        CLICK_SLOP_PX
+      setView((v) => ({ ...v, offset: next }))
     },
     [marquee],
   )
 
   const finalizeMarquee = useCallback(() => {
-    if (!marquee || !stageRef.current) {
-      setMarquee(null)
-      return
-    }
-    const stage = stageRef.current.getBoundingClientRect()
+    if (!marquee) return
+    const { pane } = marquee
     const x1 = Math.min(marquee.start.x, marquee.end.x)
     const y1 = Math.min(marquee.start.y, marquee.end.y)
     const x2 = Math.max(marquee.start.x, marquee.end.x)
@@ -269,20 +325,20 @@ export default function ImageViewer({
       return
     }
 
-    // Stage center in local coords.
-    const vcx = stage.width / 2
-    const vcy = stage.height / 2
-    // Marquee center in local coords.
+    // Pane center in stage coords.
+    const vcx = pane.left + pane.width / 2
+    const vcy = pane.height / 2
+    // Marquee center in stage coords.
     const mcx = (x1 + x2) / 2
     const mcy = (y1 + y2) / 2
 
     // Pick the limiting axis so the whole rect fits.
-    const factor = Math.min(stage.width / rw, stage.height / rh)
+    const factor = Math.min(pane.width / rw, pane.height / rh)
     const nextScale = clamp(scale * factor, MIN_SCALE, MAX_SCALE)
     const ratio = nextScale / scale
 
-    // The image is positioned at the stage center plus `offset`, scaled.
-    // Solve for the new offset that puts the marquee center at stage center.
+    // The image is positioned at the pane center plus `offset`, scaled.
+    // Solve for the new offset that puts the marquee center at pane center.
     setView({
       scale: nextScale,
       offset: {
@@ -293,34 +349,45 @@ export default function ImageViewer({
     setMarquee(null)
   }, [marquee, offset, scale])
 
-  const handleMouseUp = useCallback(() => {
-    if (marquee) {
-      finalizeMarquee()
-      return
-    }
-    dragRef.current = null
-    setDragging(false)
-  }, [marquee, finalizeMarquee])
+  /** Ends a marquee or a pan; `released` is a real button release. */
+  const endPress = useCallback(
+    (released: boolean) => {
+      if (marquee) {
+        finalizeMarquee()
+        return
+      }
+      const drag = dragRef.current
+      // A click on the plot flips the flicker.
+      if (
+        released &&
+        drag?.onImage &&
+        !drag.moved &&
+        modeRef.current === 'flicker'
+      ) {
+        setFlipped((f) => !f)
+      }
+      dragRef.current = null
+      setDragging(false)
+    },
+    [marquee, finalizeMarquee],
+  )
 
   const reset = useCallback(
-    () => setView(fitView(stageRef.current, imageSizeRef.current)),
-    [],
+    () => setView(fitView(paneAt(), sizeRef.current)),
+    [paneAt],
   )
   // Double-click: 2x at the cursor when fitted, else fit.
-  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
-    const fitted = fitView(stageRef.current, imageSizeRef.current)
-    const rect = stageRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setView((v) =>
-      Math.abs(v.scale - fitted.scale) < 1e-3
-        ? zoomAt(v, 2, {
-            x: e.clientX - rect.left - rect.width / 2,
-            y: e.clientY - rect.top - rect.height / 2,
-          })
-        : fitted,
-    )
-  }, [])
-  // Buttons zoom about the stage center.
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const fitted = fitView(paneAt(), sizeRef.current)
+      const anchor = anchorAt(e)
+      setView((v) =>
+        Math.abs(v.scale - fitted.scale) < 1e-3 ? zoomAt(v, 2, anchor) : fitted,
+      )
+    },
+    [paneAt, anchorAt],
+  )
+  // Buttons zoom about the pane center.
   const zoomIn = useCallback(
     () => setView((v) => zoomAt(v, ZOOM_STEP, { x: 0, y: 0 })),
     [],
@@ -329,6 +396,12 @@ export default function ImageViewer({
     () => setView((v) => zoomAt(v, 1 / ZOOM_STEP, { x: 0, y: 0 })),
     [],
   )
+
+  const moveSwipe = (e: React.PointerEvent) => {
+    const rect = stageRef.current?.getBoundingClientRect()
+    if (!rect || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    setSwipe(clamp((e.clientX - rect.left) / rect.width, 0, 1))
+  }
 
   const marqueeRect = marquee
     ? {
@@ -339,12 +412,41 @@ export default function ImageViewer({
       }
     : null
 
+  const showB = mode === 'flicker' && flipped
+  const title = outputTitle(item)
+  const plot = (
+    { shown, isStale }: { shown: Shown; isStale: boolean },
+    alt: string,
+    width: number,
+  ) => (
+    <img
+      src={shown.url}
+      alt={alt}
+      aria-busy={isStale}
+      draggable={false}
+      onClick={(e) => e.stopPropagation()}
+      width={width}
+      height={(width * shown.size.height) / shown.size.width}
+      className={cn(
+        'pointer-events-auto absolute top-1/2 left-1/2 max-w-none origin-center select-none',
+        // Quick steps pass without a flash.
+        isStale && 'opacity-30 transition-opacity delay-300',
+      )}
+      style={{
+        transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+        imageRendering: scale >= PIXELATED_FROM ? 'pixelated' : 'auto',
+        cursor: marquee ? 'crosshair' : dragging ? 'grabbing' : 'grab',
+      }}
+    />
+  )
+
   const dialogRef = useDialogFocus<HTMLDivElement>()
   return (
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label={title}
       data-output-viewer
       tabIndex={-1}
       className="fixed inset-0 z-50 flex flex-col bg-black/85 outline-none"
@@ -353,109 +455,67 @@ export default function ImageViewer({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <header
-        className="relative flex items-center gap-4 border-b border-white/10 px-4 py-2 text-white"
-        onClick={(e) => e.stopPropagation()}
+      <ViewerHeader
+        title={active ? item.blockName : title}
+        comparison={active && { keysMove: active.keysMove }}
+        item={item}
+        adapter={adapter}
+        onClose={onClose}
+        onPrev={onPrev}
+        onNext={onNext}
+        navIndex={navIndex}
       >
-        <span className="truncate font-mono text-sm text-white/80">
-          {outputTitle(item)}
-        </span>
-        {navIndex && (
-          <div className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center gap-1">
-            <button
-              type="button"
-              aria-label={t('outputs.viewer.previousOutput')}
-              className={cn(
-                viewerHeaderBtn,
-                'pointer-events-auto w-auto gap-1 px-1.5',
-              )}
-              onClick={onPrev}
-              disabled={!onPrev}
-            >
-              <SkipBack className="h-4 w-4" />
-              <kbd className={kbdBadge}>←</kbd>
-            </button>
-            <span className="min-w-10 text-center font-mono text-sm tabular-nums">
-              {navIndex.current} / {navIndex.total}
-            </span>
-            <button
-              type="button"
-              aria-label={t('outputs.viewer.nextOutput')}
-              className={cn(
-                viewerHeaderBtn,
-                'pointer-events-auto w-auto gap-1 px-1.5',
-              )}
-              onClick={onNext}
-              disabled={!onNext}
-            >
-              <kbd className={kbdBadge}>→</kbd>
-              <SkipForward className="h-4 w-4" />
-            </button>
-          </div>
+        {compare?.control && (
+          <>
+            {compare.control}
+            <ViewerHeaderDivider />
+          </>
         )}
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.zoomOut')}
-            className={viewerHeaderBtn}
-            onClick={zoomOut}
-          >
-            <ZoomOut className="h-4 w-4" />
-          </button>
-          <span className="min-w-12 text-center font-mono text-sm tabular-nums">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.zoomIn')}
-            className={viewerHeaderBtn}
-            onClick={zoomIn}
-          >
-            <ZoomIn className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.resetZoom')}
-            className={viewerHeaderBtn}
-            onClick={reset}
-          >
-            <Maximize2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={t('outputs.viewer.keepView')}
-            aria-pressed={keepView}
-            title={t('outputs.viewer.keepView')}
-            className={cn(viewerHeaderBtn, keepView && 'bg-white/15')}
-            onClick={() => setKeepView((k) => !k)}
-          >
-            {keepView ? (
-              <Lock className="h-4 w-4" />
-            ) : (
-              <LockOpen className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-        <div className="h-5 w-px bg-white/15" />
         <button
           type="button"
-          aria-label={downloadAction.label(t)}
+          aria-label={t('outputs.viewer.zoomOut')}
           className={viewerHeaderBtn}
-          onClick={() =>
-            void downloadAction.run(item, { resolvedAdapter: adapter })
-          }
+          onClick={zoomOut}
         >
-          <Download className="h-4 w-4" />
+          <ZoomOut className="h-4 w-4" />
+        </button>
+        <span className="min-w-12 text-center font-mono text-sm tabular-nums max-sm:hidden">
+          {Math.round(scale * 100)}%
+        </span>
+        <button
+          type="button"
+          aria-label={t('outputs.viewer.zoomIn')}
+          className={viewerHeaderBtn}
+          onClick={zoomIn}
+        >
+          <ZoomIn className="h-4 w-4" />
         </button>
         <button
           type="button"
-          aria-label={t('outputs.viewer.close')}
+          aria-label={t('outputs.viewer.resetZoom')}
           className={viewerHeaderBtn}
-          onClick={onClose}
+          onClick={reset}
         >
-          <X className="h-4 w-4" />
+          <Maximize2 className="h-4 w-4" />
         </button>
-      </header>
+        <button
+          type="button"
+          aria-label={t('outputs.viewer.keepView')}
+          aria-pressed={keepView}
+          title={t('outputs.viewer.keepView')}
+          className={cn(viewerHeaderBtn, keepView && 'bg-white/15')}
+          onClick={() => setKeepView((k) => !k)}
+        >
+          {keepView ? (
+            <Lock className="h-4 w-4" />
+          ) : (
+            <LockOpen className="h-4 w-4" />
+          )}
+        </button>
+      </ViewerHeader>
+      {active?.bar && (
+        <div onClick={(e) => e.stopPropagation()}>{active.bar}</div>
+      )}
 
       <div
         ref={stageRef}
@@ -465,25 +525,127 @@ export default function ImageViewer({
         }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        onMouseUp={() => endPress(true)}
+        onMouseLeave={() => endPress(false)}
         onDoubleClick={handleDoubleClick}
       >
-        {shownUrl && (
-          <img
-            src={shownUrl}
-            alt={outputTitle(item)}
-            draggable={false}
-            onClick={(e) => e.stopPropagation()}
-            width={imageSize?.width}
-            height={imageSize?.height}
-            className="absolute top-1/2 left-1/2 max-w-none origin-center select-none"
-            style={{
-              transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
-              imageRendering: scale >= PIXELATED_FROM ? 'pixelated' : 'auto',
-              cursor: marquee ? 'crosshair' : dragging ? 'grabbing' : 'grab',
+        <div
+          className={cn(
+            LAYER_CLASS,
+            split && 'right-1/2',
+            showB && 'invisible',
+          )}
+          style={
+            mode === 'swipe'
+              ? { clipPath: `inset(0 ${(1 - swipe) * 100}% 0 0)` }
+              : undefined
+          }
+        >
+          {a &&
+            !sideA.hasFailed &&
+            plot(
+              { shown: a, isStale: sideA.isLoading },
+              active ? `${active.names.a} · ${title}` : title,
+              a.size.width,
+            )}
+          <PaneMessage
+            isLoading={sideA.isLoading}
+            text={sideA.hasFailed ? t('outputs.viewer.imageFailed') : undefined}
+            action={{
+              label: t('outputs.viewer.retry'),
+              run: () => void ownQuery.refetch(),
             }}
+            style={
+              mode === 'swipe'
+                ? { paddingRight: `${(1 - swipe) * 100}%` }
+                : undefined
+            }
           />
+        </div>
+
+        {active && (
+          <div
+            className={cn(
+              LAYER_CLASS,
+              split && 'left-1/2 border-l border-white/15',
+              mode === 'flicker' && !flipped && 'invisible',
+            )}
+            style={
+              mode === 'swipe'
+                ? { clipPath: `inset(0 0 0 ${swipe * 100}%)` }
+                : undefined
+            }
+          >
+            {b &&
+              !sideB.hasFailed &&
+              plot(
+                { shown: b, isStale: sideB.isLoading },
+                `${active.names.b} · ${outputTitle(other ?? item)}`,
+                // Drawn as wide as A, so both sides line up.
+                (a ?? b).size.width,
+              )}
+            <PaneMessage
+              isLoading={sideB.isLoading}
+              text={
+                sideB.hasFailed ? t('outputs.viewer.imageFailed') : active.note
+              }
+              action={
+                sideB.hasFailed
+                  ? {
+                      label: t('outputs.viewer.retry'),
+                      run: () => void otherQuery.refetch(),
+                    }
+                  : undefined
+              }
+              style={
+                mode === 'swipe'
+                  ? { paddingLeft: `${swipe * 100}%` }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+
+        {mode === 'flicker' && (
+          <CompareSideBadge
+            side={flipped ? 'b' : 'a'}
+            className="pointer-events-none absolute top-3 left-3"
+          />
+        )}
+
+        {mode === 'swipe' && (
+          <div
+            role="slider"
+            tabIndex={0}
+            aria-label={t('outputs.compare.divider')}
+            aria-orientation="horizontal"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(swipe * 100)}
+            className="group absolute inset-y-0 flex w-5 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center outline-none"
+            style={{ left: `${swipe * 100}%` }}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              moveSwipe(e)
+            }}
+            onPointerMove={moveSwipe}
+            // Keeps the press from panning, closing or zooming.
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.metaKey || e.ctrlKey || e.altKey) return
+              const next = swipeAfterKey(e.key, swipe)
+              if (next === null) return
+              // These keys step outputs elsewhere in the viewer.
+              e.stopPropagation()
+              e.preventDefault()
+              setSwipe(next)
+            }}
+          >
+            <span className="h-full w-0.5 bg-white/80" />
+            <span className="absolute h-10 w-1.5 rounded-full bg-white group-focus-visible:ring-2 group-focus-visible:ring-white/60 group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-black" />
+          </div>
         )}
 
         {marqueeRect && (
@@ -499,7 +661,9 @@ export default function ImageViewer({
         )}
 
         <div className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-black/40 px-2 py-1 text-sm text-white/70">
-          {t('outputs.viewer.zoomHint')}
+          {mode === 'flicker'
+            ? t('outputs.compare.flickerHint')
+            : t('outputs.viewer.zoomHint')}
         </div>
       </div>
 
@@ -508,27 +672,176 @@ export default function ImageViewer({
   )
 }
 
+/** Place of the swipe divider after a key press; null for other keys. */
+function swipeAfterKey(key: string, swipe: number): number | null {
+  switch (key) {
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return clamp(swipe - SWIPE_KEY_STEP, 0, 1)
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return clamp(swipe + SWIPE_KEY_STEP, 0, 1)
+    case 'Home':
+      return 0
+    case 'End':
+      return 1
+    default:
+      return null
+  }
+}
+
+/** What a side says while its image is not there. */
+function PaneMessage({
+  isLoading,
+  text,
+  action,
+  style,
+}: {
+  isLoading: boolean
+  text: string | undefined
+  action: { label: string; run: () => void } | undefined
+  style: React.CSSProperties | undefined
+}) {
+  const { t } = useTranslation('executions')
+  return (
+    <div
+      className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-white/60"
+      style={style}
+    >
+      {text !== undefined ? (
+        <>
+          <p role="status">{text}</p>
+          {action && (
+            <button
+              type="button"
+              className={cn(
+                viewerHeaderBtn,
+                'pointer-events-auto w-auto border border-white/25 px-3 text-sm',
+              )}
+              onClick={(e) => {
+                e.stopPropagation()
+                action.run()
+              }}
+            >
+              {action.label}
+            </button>
+          )}
+        </>
+      ) : (
+        <p
+          aria-hidden={!isLoading}
+          className={cn(
+            'rounded-md bg-black/70 px-3 py-1.5 text-white/80 transition-opacity',
+            isLoading ? 'delay-300' : 'opacity-0 duration-0',
+          )}
+        >
+          {t('outputs.viewer.imageLoading')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+interface DecodedImage {
+  /** The last decoded image; of the output before while `isLoading`. */
+  shown: Shown | null
+  isLoading: boolean
+  hasFailed: boolean
+}
+
+/** Object URL of an output, swapped in once decoded; a new `resetKey` drops the shown image. */
+function useDecodedImage({
+  item,
+  query,
+  mime,
+  isHeld,
+  resetKey,
+  onSwap,
+}: {
+  item: OutputItem | null
+  query: { data: { blob: Blob } | undefined; isError: boolean }
+  mime: string
+  /** The shown image stays for now. */
+  isHeld: boolean
+  resetKey: string
+  onSwap?: (prev: Size | null, next: Size) => void
+}): DecodedImage {
+  const [shown, setShown] = useState<Shown | null>(null)
+  const [brokenFrame, setBrokenFrame] = useState<string | null>(null)
+  const [key, setKey] = useState(resetKey)
+  const shownRef = useRef<Shown | null>(null)
+  const onSwapRef = useRef(onSwap)
+  onSwapRef.current = onSwap
+  if (key !== resetKey) {
+    setKey(resetKey)
+    setShown(null)
+  }
+
+  const blob = item ? query.data?.blob : undefined
+  const frame = item && [item.jobId, item.attempt, item.taskId, mime].join('\n')
+
+  useEffect(() => {
+    if (!blob || !frame) return
+    if (shownRef.current && (isHeld || shownRef.current.frame === frame)) return
+    const url = URL.createObjectURL(new Blob([blob], { type: mime }))
+    const probe = new Image()
+    probe.src = url
+    let cancelled = false
+    void probe
+      .decode()
+      .catch(() => undefined)
+      .then(() => {
+        const size = { width: probe.naturalWidth, height: probe.naturalHeight }
+        const isBroken = size.width === 0
+        // Revoke after decode; earlier logs a failed load.
+        if (cancelled || isBroken) {
+          URL.revokeObjectURL(url)
+          if (!cancelled) setBrokenFrame(frame)
+          return
+        }
+        const prev = shownRef.current
+        if (prev) URL.revokeObjectURL(prev.url)
+        shownRef.current = { url, size, frame }
+        setShown(shownRef.current)
+        setBrokenFrame(null)
+        onSwapRef.current?.(prev?.size ?? null, size)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [blob, mime, frame, isHeld])
+
+  useEffect(
+    () => () => {
+      if (shownRef.current) URL.revokeObjectURL(shownRef.current.url)
+      shownRef.current = null
+    },
+    [resetKey],
+  )
+
+  const hasFailed = frame !== null && (query.isError || brokenFrame === frame)
+  return {
+    shown: frame === null ? null : shown,
+    isLoading: frame !== null && !hasFailed && shown?.frame !== frame,
+    hasFailed,
+  }
+}
+
 /** Largest scale showing the whole image, centered. */
-function fitView(stage: HTMLElement | null, size: Size | null): View {
-  const rect = stage?.getBoundingClientRect()
+function fitView(pane: Size | null, size: Size | null): View {
   const offset = { x: 0, y: 0 }
-  if (!rect || !size || !size.width || !size.height) return { scale: 1, offset }
+  if (!pane || !size || !size.width || !size.height) return { scale: 1, offset }
   const scale = Math.min(
-    (rect.width - 2 * FIT_MARGIN_PX) / size.width,
-    (rect.height - 2 * FIT_MARGIN_PX) / size.height,
+    (pane.width - 2 * FIT_MARGIN_PX) / size.width,
+    (pane.height - 2 * FIT_MARGIN_PX) / size.height,
   )
   return { scale: clamp(scale, MIN_SCALE, MAX_SCALE), offset }
 }
 
 /** Carries zoom (relative to fit) and position over to a new image. */
-function carryView(
-  view: View,
-  stage: HTMLElement | null,
-  from: Size,
-  to: Size,
-): View {
-  const zoom = view.scale / fitView(stage, from).scale
-  const scale = clamp(fitView(stage, to).scale * zoom, MIN_SCALE, MAX_SCALE)
+function carryView(view: View, pane: Size | null, from: Size, to: Size): View {
+  const zoom = view.scale / fitView(pane, from).scale
+  const scale = clamp(fitView(pane, to).scale * zoom, MIN_SCALE, MAX_SCALE)
   return {
     scale,
     offset: {
@@ -536,6 +849,14 @@ function carryView(
       y: (view.offset.y / (from.height * view.scale)) * to.height * scale,
     },
   }
+}
+
+function isSameView(a: View, b: View): boolean {
+  return (
+    Math.abs(a.scale - b.scale) < 1e-3 &&
+    a.offset.x === b.offset.x &&
+    a.offset.y === b.offset.y
+  )
 }
 
 function clamp(v: number, min: number, max: number): number {

@@ -14,6 +14,7 @@ import { outputTitle } from '../dims'
 import { useJobResultBlob } from '../useJobResult'
 import { useInViewOnce } from './useInViewOnce'
 import type { OutputAdapter, OutputItem, ThumbnailProps } from '../types'
+import { cn } from '@/lib/utils'
 
 /** Browser-rendering mime: trust the stored mime if the adapter advertises it
  * (real JPEG/WebP), else fall back to the adapter's primary mime (post-sniff
@@ -24,7 +25,14 @@ function browserImageMime(item: OutputItem, adapter: OutputAdapter): string {
   return adapter.mimeTypes[0] ?? 'image/png'
 }
 
-export function ImageThumbnail({ item, adapter }: ThumbnailProps) {
+export function ImageThumbnail({
+  item,
+  adapter,
+  fit = 'cover',
+}: ThumbnailProps & {
+  /** `contain` shows the whole plot in a taller frame, `cover` fills it. */
+  fit?: 'cover' | 'contain'
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const inView = useInViewOnce(ref)
   const [url, setUrl] = useState<string | null>(null)
@@ -45,21 +53,31 @@ export function ImageThumbnail({ item, adapter }: ThumbnailProps) {
     return () => URL.revokeObjectURL(createdUrl)
   }, [adapter, blob, item])
 
+  const frame = fit === 'contain' ? 'aspect-4/3' : 'aspect-video'
   if (isError) {
     return (
-      <div className="flex aspect-video items-center justify-center rounded-md bg-muted">
+      <div
+        className={cn(
+          'flex items-center justify-center rounded-md bg-muted',
+          frame,
+        )}
+      >
         <ImageOff className="h-8 w-8 text-muted-foreground" />
       </div>
     )
   }
 
   return (
-    <div ref={ref} className="aspect-video overflow-hidden rounded-md bg-muted">
+    <div ref={ref} className={cn('overflow-hidden rounded-md bg-muted', frame)}>
       {url ? (
         <img
           src={url}
           alt={outputTitle(item)}
-          className="h-full w-full object-cover"
+          className={cn(
+            'h-full w-full',
+            // Enlarged past the white margin and axis labels of a map plot.
+            fit === 'contain' ? 'object-contain' : 'scale-120 object-cover',
+          )}
         />
       ) : (
         <div className="h-full w-full animate-pulse bg-muted-foreground/10" />

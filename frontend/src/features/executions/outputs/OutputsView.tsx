@@ -12,12 +12,19 @@
  * items, and a lazy viewer for the active selection. */
 
 import { AlertTriangle, CloudOff, Package } from 'lucide-react'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { useHotkey } from '@tanstack/react-hotkeys'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { registerFirstPartyAdapters } from './adapters'
 import { isGribDirOutput } from './grib'
 import {
@@ -44,6 +51,7 @@ import { resolveAdapter } from './registry'
 import { SkeletonOutputCard } from './SkeletonOutputCard'
 import { StepGridMenu } from './StepGridMenu'
 import { DimNavigator } from './viewers/DimNavigator'
+import { usePlotCompare } from './viewers/usePlotCompare'
 import { Filmstrip } from './viewers/Filmstrip'
 import { useDimFormat } from './useDimFormat'
 import { prefetchJobResultBlob } from './useJobResult'
@@ -53,8 +61,9 @@ import type { LostTaskIds } from './availability'
 import type { BlockSettings } from './block-settings'
 import type { DimFilter, OutputDim } from './dims'
 import type { DimFormat } from './useDimFormat'
+import type { PlotSteps } from './viewers/usePlotPair'
 import type { JobStatus, RunOutputs } from '@/api/types/job.types'
-import type { OutputAdapter, OutputItem } from './types'
+import type { OutputAdapter, OutputItem, RunIdentity } from './types'
 import { isTerminalStatus } from '@/api/types/job.types'
 import {
   useBlockHoverHandlers,
@@ -96,6 +105,10 @@ interface OutputsViewProps {
   jobId: string
   /** Attempt the outputs belong to. */
   attempt: number
+  /** Number of the run's latest attempt. */
+  latestAttempt: number
+  /** Names this run in a comparison. */
+  run: RunIdentity
   status: JobStatus
   outputs: RunOutputs | null
   /** Reasons for outputs that are no longer retrievable. */
@@ -117,6 +130,8 @@ interface OutputsViewProps {
 export function OutputsView({
   jobId,
   attempt,
+  latestAttempt,
+  run,
   status,
   outputs,
   lostTaskIds = {},
@@ -134,6 +149,8 @@ export function OutputsView({
     item: OutputItem
     adapter: OutputAdapter
   } | null>(null)
+  /** The viewer steps through every output, past the filters. */
+  const [viewsAll, setViewsAll] = useState(false)
 
   const dimFormat = useDimFormat(outputs, blockSettings)
 
@@ -326,6 +343,7 @@ export function OutputsView({
         mimes: next.length > 0 ? next.join(',') : undefined,
       }),
       replace: true,
+      resetScroll: false,
     })
   }
 
@@ -345,6 +363,7 @@ export function OutputsView({
         ),
       }),
       replace: true,
+      resetScroll: false,
     })
   }
 
@@ -357,6 +376,7 @@ export function OutputsView({
         groupBy: next === 'none' ? undefined : next,
       }),
       replace: true,
+      resetScroll: false,
     })
   }
 
@@ -487,6 +507,56 @@ export function OutputsView({
       sectionOf: (item: OutputItem) => sections.get(item.taskId) ?? '',
     }
   }, [groups, visibleItems])
+
+  // An address with a plot or a comparison opens the viewer, once per address.
+  const address =
+    search.compare === undefined && search.plot === undefined
+      ? undefined
+      : `${search.compare ?? ''}\n${search.plot ?? ''}`
+  const [openedFor, setOpenedFor] = useState<string>()
+  if (address !== openedFor) {
+    const isWanted = (it: OutputItem) =>
+      it.isAvailable &&
+      isImageAdapter(resolveAdapter(effectiveMime(it))) &&
+      (search.plot === undefined || it.taskId === search.plot)
+    const shown = navItems.find(isWanted)
+    const opening =
+      address === undefined || activeViewer
+        ? null
+        : (shown ?? items.find(isWanted))
+    if (opening) {
+      setViewsAll(!shown)
+      setActiveViewer({
+        item: opening,
+        adapter: resolveAdapter(effectiveMime(opening)),
+      })
+    }
+    // Undefined: the plots are still on their way.
+    if (opening !== undefined) setOpenedFor(address)
+  }
+  const closeViewer = () => {
+    setActiveViewer(null)
+    setViewsAll(false)
+    if (search.compare === undefined && search.plot === undefined) return
+    void navigate({
+      to: '/execute/$jobId',
+      params: { jobId },
+      search: (prev) => ({
+        ...prev,
+        // The run compared with stays picked in the panel.
+        with:
+          prev.panel && typeof prev.compare === 'string'
+            ? prev.compare
+            : prev.with,
+        compare: undefined,
+        plot: undefined,
+        other: undefined,
+        linked: undefined,
+      }),
+      replace: true,
+      resetScroll: false,
+    })
+  }
 
   const isRunning = !isTerminalStatus(status)
   const failed = status === 'failed'
@@ -697,11 +767,14 @@ export function OutputsView({
         <ActiveViewerHost
           ActiveViewer={ActiveViewer}
           activeViewer={activeViewer}
-          navItems={navItems}
+          latestAttempt={latestAttempt}
+          run={run}
+          navItems={viewsAll ? items : navItems}
           sectionOf={sectionOf}
           dimFormat={dimFormat}
           effectiveMime={effectiveMime}
           setActiveViewer={setActiveViewer}
+          onClose={closeViewer}
         />
       )}
     </Card>
@@ -711,26 +784,31 @@ export function OutputsView({
 interface ActiveViewerHostProps {
   ActiveViewer: NonNullable<OutputAdapter['Viewer']>
   activeViewer: { item: OutputItem; adapter: OutputAdapter }
+  latestAttempt: number
+  run: RunIdentity
   /** Visible outputs in rendered order. */
   navItems: ReadonlyArray<OutputItem>
   sectionOf: (item: OutputItem) => string
   dimFormat: DimFormat
   effectiveMime: (item: OutputItem) => string
-  setActiveViewer: (
-    next: { item: OutputItem; adapter: OutputAdapter } | null,
-  ) => void
+  setActiveViewer: (next: { item: OutputItem; adapter: OutputAdapter }) => void
+  onClose: () => void
 }
 
 /** Navigation, hotkeys, playback and filmstrip; mounts only while open. */
 function ActiveViewerHost({
   ActiveViewer,
   activeViewer,
+  latestAttempt,
+  run,
   navItems,
   sectionOf,
   dimFormat,
   effectiveMime,
   setActiveViewer,
+  onClose,
 }: ActiveViewerHostProps) {
+  const { t } = useTranslation('executions')
   const queryClient = useQueryClient()
   const showFilmstrip = useUiStore((state) => state.outputFilmstrip)
   const setShowFilmstrip = useUiStore((state) => state.setOutputFilmstrip)
@@ -743,80 +821,108 @@ function ActiveViewerHost({
     () => navItems.filter((it) => it.isAvailable && adapterFor(it).Viewer),
     [navItems, adapterFor],
   )
-  const activeIndex = viewable.findIndex(
-    (it) => it.taskId === activeViewer.item.taskId,
-  )
   // Latest copy of the opened item.
-  const item = activeIndex >= 0 ? viewable[activeIndex] : activeViewer.item
-  const prevItem = activeIndex > 0 ? viewable[activeIndex - 1] : null
-  const nextItem =
-    activeIndex >= 0 && activeIndex < viewable.length - 1
-      ? viewable[activeIndex + 1]
-      : null
-
-  // Play steps the innermost coordinate, up/down the next.
-  const orderedDims = orderDims(item.dims ?? [])
-  const fastKey = orderedDims.at(-1)?.[0]
-  const slowKey = orderedDims.at(-2)?.[0]
-  const upItem = slowKey ? dimNeighbor(viewable, item, slowKey, -1) : null
-  const downItem = slowKey ? dimNeighbor(viewable, item, slowKey, 1) : null
-  const playNext = fastKey
-    ? dimNeighbor(viewable, item, fastKey, 1, true)
-    : null
-  const [playing, setPlaying] = useState(false)
-  const isPlaying = playing && playNext !== null
-
-  // Series along the innermost coordinate.
-  const line = fastKey ? dimLine(viewable, item, fastKey) : []
-  const series = line.map(([, it]) => it)
-  const firstItem = series.length > 1 ? series[0] : null
-  const lastItem = series.length > 1 ? (series.at(-1) ?? null) : null
-  // Shift+arrows: +-24 h.
-  const step = fastKey === 'step' ? Number(dimValue(item, 'step')) : NaN
-  const steps = line.map(([v, it]) => [Number(v), it] as const)
-  const nextDay = dayNeighbor(steps, step, 1)
-  const prevDay = dayNeighbor(steps, step, -1)
-
+  const item =
+    viewable.find((it) => it.taskId === activeViewer.item.taskId) ??
+    activeViewer.item
   const stepTo = useCallback(
     (next: OutputItem) =>
       setActiveViewer({ item: next, adapter: adapterFor(next) }),
     [setActiveViewer, adapterFor],
   )
+  const plots = useMemo(
+    () => viewable.filter((it) => isImageAdapter(adapterFor(it))),
+    [viewable, adapterFor],
+  )
+  const { compare, pair } = usePlotCompare({
+    item,
+    plots,
+    latestAttempt,
+    isComparable: isImageAdapter(activeViewer.adapter),
+    run,
+    dimFormat,
+    stepTo,
+  })
+  const keys = pair.isOn ? pair.keys : { item, items: viewable, select: stepTo }
+  const nav = stepsAround(keys)
+  const { playNext, fastKey } = nav
+  const [playing, setPlaying] = useState(false)
+  const isPlaying = playing && playNext !== null
 
-  const goPrev = useCallback(() => {
-    if (prevItem) stepTo(prevItem)
-  }, [prevItem, stepTo])
-  const goNext = useCallback(() => {
-    if (nextItem) stepTo(nextItem)
-  }, [nextItem, stepTo])
-  const goUp = useCallback(() => {
-    if (upItem) stepTo(upItem)
-  }, [upItem, stepTo])
-  const goDown = useCallback(() => {
-    if (downItem) stepTo(downItem)
-  }, [downItem, stepTo])
-  const togglePlay = useCallback(() => setPlaying((p) => !p), [])
-  const goTo = (target: OutputItem | null) => () => {
-    if (target && target.taskId !== item.taskId) stepTo(target)
-  }
-
+  // An address that names a plot or a comparison follows the plots on screen.
+  const navigate = useNavigate()
+  const { jobId: openJobId } = useParams({
+    from: '/_authenticated/execute/$jobId',
+  })
+  const search = useSearch({ from: '/_authenticated/execute/$jobId' })
+  const { other, linked } = pair.address
+  const isOutdated =
+    !isPlaying &&
+    // Another run is on its way.
+    openJobId === item.jobId &&
+    (search.compare !== undefined || search.plot !== undefined) &&
+    (search.plot !== item.taskId ||
+      (pair.isOn && (search.other !== other || search.linked !== linked)))
+  const isComparing = pair.isOn
   useEffect(() => {
-    if (!isPlaying || !fastKey) return
-    // Prefetch the next two frames.
-    const after = dimNeighbor(viewable, playNext, fastKey, 1, true)
+    if (!isOutdated) return
+    void navigate({
+      to: '/execute/$jobId',
+      params: { jobId: item.jobId },
+      search: (prev) => ({
+        ...prev,
+        plot: item.taskId,
+        ...(isComparing && { other, linked }),
+      }),
+      replace: true,
+      resetScroll: false,
+    })
+  }, [
+    isOutdated,
+    navigate,
+    item.jobId,
+    item.taskId,
+    isComparing,
+    other,
+    linked,
+  ])
+
+  const goTo = (target: OutputItem | null) => () => {
+    if (target && target.taskId !== keys.item.taskId) keys.select(target)
+  }
+  const goPrev = goTo(nav.prev)
+  const goNext = goTo(nav.next)
+  const goUp = goTo(nav.up)
+  const goDown = goTo(nav.down)
+  const togglePlay = useCallback(() => setPlaying((p) => !p), [])
+
+  const prefetch = useEffectEvent(() => {
+    if (!playNext || !fastKey) return
+    // The next two frames, on both sides of a comparison.
+    const after = dimNeighbor(keys.items, playNext, fastKey, 1, true)
     for (const frame of [playNext, after]) {
-      if (frame) {
-        void prefetchJobResultBlob(
-          queryClient,
-          frame.jobId,
-          frame.taskId,
-          frame.attempt,
-        )
+      for (const side of [frame, frame && pair.otherAfter(frame)]) {
+        if (side) {
+          void prefetchJobResultBlob(
+            queryClient,
+            side.jobId,
+            side.taskId,
+            side.attempt,
+          )
+        }
       }
     }
-    const timer = window.setTimeout(() => stepTo(playNext), PLAY_INTERVAL_MS)
+  })
+  const playOn = useEffectEvent(() => {
+    if (playNext) keys.select(playNext)
+  })
+  const nextFrame = isPlaying ? playNext.taskId : undefined
+  useEffect(() => {
+    if (nextFrame === undefined) return
+    prefetch()
+    const timer = window.setTimeout(() => playOn(), PLAY_INTERVAL_MS)
     return () => window.clearTimeout(timer)
-  }, [isPlaying, playNext, fastKey, viewable, queryClient, stepTo])
+  }, [nextFrame])
 
   useSpaceKey(togglePlay, {
     enabled: playNext !== null,
@@ -824,34 +930,59 @@ function ActiveViewerHost({
   })
 
   // Arrow + vi-style output nav (PDF page nav stays on header buttons).
-  useHotkey('ArrowLeft', goPrev, { enabled: !!prevItem, ignoreInputs: true })
-  useHotkey('K', goPrev, { enabled: !!prevItem, ignoreInputs: true })
-  useHotkey('ArrowRight', goNext, { enabled: !!nextItem, ignoreInputs: true })
-  useHotkey('J', goNext, { enabled: !!nextItem, ignoreInputs: true })
-  useHotkey('ArrowUp', goUp, { enabled: !!upItem, ignoreInputs: true })
-  useHotkey('ArrowDown', goDown, { enabled: !!downItem, ignoreInputs: true })
-  useHotkey('Shift+ArrowLeft', goTo(prevDay), {
-    enabled: !!prevDay,
+  useHotkey('ArrowLeft', goPrev, { enabled: !!nav.prev, ignoreInputs: true })
+  useHotkey('K', goPrev, { enabled: !!nav.prev, ignoreInputs: true })
+  useHotkey('ArrowRight', goNext, { enabled: !!nav.next, ignoreInputs: true })
+  useHotkey('J', goNext, { enabled: !!nav.next, ignoreInputs: true })
+  useHotkey('ArrowUp', goUp, { enabled: !!nav.up, ignoreInputs: true })
+  useHotkey('ArrowDown', goDown, { enabled: !!nav.down, ignoreInputs: true })
+  useHotkey('Shift+ArrowLeft', goTo(nav.prevDay), {
+    enabled: !!nav.prevDay,
     ignoreInputs: true,
   })
-  useHotkey('Shift+ArrowRight', goTo(nextDay), {
-    enabled: !!nextDay,
+  useHotkey('Shift+ArrowRight', goTo(nav.nextDay), {
+    enabled: !!nav.nextDay,
     ignoreInputs: true,
   })
-  useHotkey('Home', goTo(firstItem), {
-    enabled: !!firstItem,
+  useHotkey('Home', goTo(nav.first), {
+    enabled: !!nav.first,
     ignoreInputs: true,
   })
-  useHotkey('End', goTo(lastItem), { enabled: !!lastItem, ignoreInputs: true })
+  useHotkey('End', goTo(nav.last), { enabled: !!nav.last, ignoreInputs: true })
   useHotkey('T', () => setShowFilmstrip(!showFilmstrip), {
     enabled: viewable.length > 1,
     ignoreInputs: true,
   })
 
-  const hasDims = orderedDims.length > 0
-  // Split outputs show their series, others all.
-  const filmstripItems = series.length > 1 ? series : viewable
-  const hasFilmstrip = showFilmstrip && filmstripItems.length > 1
+  const shared = {
+    showFilmstrip,
+    onTogglePlay: togglePlay,
+    isPlaying,
+  }
+  /** Steps of one side; playing it plays the other one along while they are linked. */
+  const sideSteps = (side: 'a' | 'b') => (
+    <OutputSteps
+      {...shared}
+      {...pair.steps[side]}
+      isPlaying={isPlaying && (pair.isLinked || pair.lead === side)}
+      onTogglePlay={() => {
+        const isMoving = pair.isLinked || pair.lead === side
+        // The other side stops, this one starts.
+        if (!isMoving) pair.setLead(side)
+        setPlaying(!isMoving || !isPlaying)
+      }}
+      isEmpty={side === 'b' && pair.b === null}
+      isCompact
+      isSpaceElsewhere={!pair.isLinked && pair.lead !== side}
+      format={side === 'a' ? dimFormat : pair.formatB}
+      adapterFor={
+        side === 'a'
+          ? adapterFor
+          : (it) => imageAdapterFor(it, adapterFor(item))
+      }
+      sectionOf={side === 'a' ? sectionOf : segmentKey}
+    />
+  )
 
   return (
     <Suspense fallback={null}>
@@ -860,57 +991,162 @@ function ActiveViewerHost({
         key={activeViewer.adapter.id}
         item={item}
         adapter={activeViewer.adapter}
-        onClose={() => {
-          setActiveViewer(null)
-        }}
-        onPrev={prevItem ? goPrev : undefined}
-        onNext={nextItem ? goNext : undefined}
+        onClose={onClose}
+        onPrev={nav.prev ? goPrev : undefined}
+        onNext={nav.next ? goNext : undefined}
         navIndex={
-          activeIndex >= 0
-            ? { current: activeIndex + 1, total: viewable.length }
+          nav.index >= 0
+            ? { current: nav.index + 1, total: keys.items.length }
             : undefined
         }
+        compare={compare}
         footer={
-          hasDims || hasFilmstrip ? (
-            <>
-              {hasDims && (
-                <DimNavigator
-                  item={item}
-                  items={viewable}
-                  format={dimFormat}
-                  fastKey={fastKey}
-                  slowKey={slowKey}
-                  playing={isPlaying}
-                  canPlay={playNext !== null}
-                  onTogglePlay={togglePlay}
-                  onSelect={stepTo}
-                />
-              )}
-              {hasFilmstrip && (
-                <Filmstrip
-                  items={filmstripItems}
-                  activeTaskId={item.taskId}
-                  adapterFor={adapterFor}
-                  onSelect={stepTo}
-                  sectionOf={series.length > 1 ? undefined : sectionOf}
-                  badgeOf={
-                    series.length > 1 && fastKey
-                      ? (it) =>
-                          dimFormat.value(
-                            fastKey,
-                            dimValue(it, fastKey) ?? '',
-                            'compact',
-                          )
-                      : undefined
-                  }
-                />
-              )}
-            </>
-          ) : undefined
+          pair.isOn ? (
+            <div className="grid shrink-0 bg-neutral-950 md:grid-cols-2 md:divide-x md:divide-white/15">
+              {(['a', 'b'] as const).map((side) => (
+                <div
+                  key={side}
+                  role="group"
+                  aria-label={t('outputs.compare.steps', {
+                    side: side.toUpperCase(),
+                  })}
+                  className="min-w-0"
+                >
+                  {sideSteps(side)}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <OutputSteps
+              {...shared}
+              item={item}
+              items={viewable}
+              select={stepTo}
+              format={dimFormat}
+              adapterFor={adapterFor}
+              sectionOf={sectionOf}
+            />
+          )
         }
       />
     </Suspense>
   )
+}
+
+/** Where the keys lead from an output. */
+function stepsAround({ item, items }: Pick<PlotSteps, 'item' | 'items'>) {
+  const index = items.findIndex((it) => it.taskId === item.taskId)
+  // Play steps the innermost coordinate, up/down the next.
+  const dims = orderDims(item.dims ?? [])
+  const fastKey = dims.at(-1)?.[0]
+  const slowKey = dims.at(-2)?.[0]
+  const line = fastKey ? dimLine(items, item, fastKey) : []
+  // Shift+arrows: +-24 h.
+  const step = fastKey === 'step' ? Number(dimValue(item, 'step')) : NaN
+  const steps = line.map(([v, it]) => [Number(v), it] as const)
+  return {
+    index,
+    prev: index > 0 ? items[index - 1] : null,
+    next: index >= 0 ? (items.at(index + 1) ?? null) : null,
+    fastKey,
+    slowKey,
+    up: slowKey ? dimNeighbor(items, item, slowKey, -1) : null,
+    down: slowKey ? dimNeighbor(items, item, slowKey, 1) : null,
+    playNext: fastKey ? dimNeighbor(items, item, fastKey, 1, true) : null,
+    /** Outputs along the innermost coordinate. */
+    series: line.map(([, it]) => it),
+    first: line.length > 1 ? line[0][1] : null,
+    last: line.length > 1 ? (line.at(-1)?.[1] ?? null) : null,
+    nextDay: dayNeighbor(steps, step, 1),
+    prevDay: dayNeighbor(steps, step, -1),
+  }
+}
+
+interface OutputStepsProps extends PlotSteps {
+  showFilmstrip: boolean
+  isPlaying: boolean
+  onTogglePlay: () => void
+  /** `item` belongs to the other side; this one shows none. */
+  isEmpty?: boolean
+  isCompact?: boolean
+  isSpaceElsewhere?: boolean
+  /** Set while two sides step together: whether the other one has a plot for it. */
+  isPaired?: (item: OutputItem) => boolean
+  format: DimFormat
+  adapterFor: (item: OutputItem) => OutputAdapter
+  sectionOf: (item: OutputItem) => string
+}
+
+/** Coordinates and thumbnails below the stage. */
+function OutputSteps({
+  item,
+  items,
+  select,
+  showFilmstrip,
+  isPlaying,
+  onTogglePlay,
+  isEmpty = false,
+  isCompact,
+  isSpaceElsewhere,
+  isPaired,
+  format,
+  adapterFor,
+  sectionOf,
+}: OutputStepsProps) {
+  const { fastKey, slowKey, series, playNext } = stepsAround({ item, items })
+  // Split outputs show their series, others all.
+  const isSeries = series.length > 1 && !isEmpty
+  const filmstripItems = isSeries ? series : items
+  return (
+    <>
+      {fastKey && !isEmpty && (
+        <DimNavigator
+          item={item}
+          items={items}
+          format={format}
+          fastKey={fastKey}
+          slowKey={slowKey}
+          playing={isPlaying}
+          canPlay={playNext !== null}
+          onTogglePlay={onTogglePlay}
+          isSpaceElsewhere={isSpaceElsewhere}
+          onSelect={select}
+          isPaired={isPaired}
+        />
+      )}
+      {showFilmstrip && filmstripItems.length > (isEmpty ? 0 : 1) && (
+        <Filmstrip
+          items={filmstripItems}
+          activeTaskId={isEmpty ? undefined : item.taskId}
+          adapterFor={adapterFor}
+          onSelect={select}
+          isPaired={isPaired}
+          isCompact={isCompact}
+          sectionOf={isSeries ? undefined : sectionOf}
+          badgeOf={
+            isSeries && fastKey
+              ? (it) =>
+                  format.value(fastKey, dimValue(it, fastKey) ?? '', 'compact')
+              : undefined
+          }
+        />
+      )}
+    </>
+  )
+}
+
+/** Adapter for an image of another run, whose content is not looked into. */
+function imageAdapterFor(
+  item: OutputItem,
+  fallback: OutputAdapter,
+): OutputAdapter {
+  const adapter = resolveAdapter(item.mimeType)
+  return isImageAdapter(adapter) ? adapter : fallback
+}
+
+/** Only the image viewer can compare. */
+function isImageAdapter(adapter: OutputAdapter): boolean {
+  return adapter.id.startsWith('image-')
 }
 
 type GroupKind = 'block' | 'mime' | 'dim'

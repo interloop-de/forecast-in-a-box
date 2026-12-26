@@ -38,12 +38,14 @@ import { CompilationPanel } from './CompilationPanel'
 import { RunErrorBanner } from './RunErrorBanner'
 import { RunStatusHeader } from './RunStatusHeader'
 import { RunAttemptTimeline } from './RunAttemptTimeline'
+import { COMPARE_PANEL_ID, RunSeriesLine } from './RunSeriesLine'
 import { LogsPanel } from './LogsPanel'
 import { OutputsPanel } from './OutputsPanel'
 import { SpecificationPanel } from './SpecificationPanel'
 import { StoredOutputsCard } from './StoredOutputsCard'
 import type { LogFocus } from './LogsPanel'
 import type { CSSProperties, ReactNode } from 'react'
+import { runBaseTime } from '@/features/executions/outputs/run-pairing'
 import { useBlockDisplayNames } from '@/features/fable-builder/hooks/useBlockDisplayNames'
 import { RunMetadataDialog } from '@/features/journal/components/RunMetadataDialog'
 import { useExecutionHoverStore } from '@/features/executions/stores/executionHoverStore'
@@ -55,6 +57,13 @@ import { SplitPane } from '@/components/common/SplitResizeHandle'
 import { STORAGE_KEYS } from '@/lib/storage-keys'
 import { showToast } from '@/lib/toast'
 import { ApiClientError } from '@/api/client'
+import { useRunSeries } from '@/features/schedules/hooks/useRunSeries'
+import { useServerTime } from '@/api/hooks/useSchedules'
+import { useScheduleGroups } from '@/features/schedules/hooks/useScheduleGroups'
+import {
+  findGroupByBlueprint,
+  scheduleTiming,
+} from '@/features/schedules/utils/schedule-groups'
 import { useBlockCatalogue, useFableRetrieve } from '@/api/hooks/useFable'
 import {
   useDeleteJob,
@@ -117,10 +126,53 @@ function SplitOrStack({
   )
 }
 
+interface ShownRun {
+  jobId: string
+  /** From the address; absent shows the latest. */
+  attempt: number | undefined
+}
+
+/** Keeps the run on screen until the one in the address has loaded. */
 export function RunDetailPage() {
-  const { t } = useTranslation(['executions', 'common'])
   const { jobId } = useParams({ from: '/_authenticated/execute/$jobId' })
+  const { attempt } = useSearch({ from: '/_authenticated/execute/$jobId' })
+  const [shown, setShown] = useState<ShownRun>({ jobId, attempt })
+
+  const latest = useJobStatus(jobId)
+  const isPast =
+    latest.data !== undefined &&
+    attempt !== undefined &&
+    attempt < latest.data.attempt_count
+  const past = useJobAttempt(jobId, isPast ? attempt : null)
+  const run = isPast ? past : latest
+  const named = useFableRetrieve(run.data?.blueprint_id)
+  const workflow = useFableRetrieve(
+    run.data?.blueprint_id,
+    run.data?.blueprint_version,
+  )
+  const isReady =
+    latest.isError ||
+    run.isError ||
+    (run.data !== undefined && !named.isLoading && !workflow.isLoading)
+  const isOpening = shown.jobId !== jobId || shown.attempt !== attempt
+  if (isOpening && isReady) setShown({ jobId, attempt })
+
+  return (
+    <RunDetails shown={shown} openingRunId={isOpening ? jobId : undefined} />
+  )
+}
+
+function RunDetails({
+  shown: { jobId, attempt: attemptParam },
+  openingRunId,
+}: {
+  shown: ShownRun
+  /** Set while another run or attempt loads. */
+  openingRunId: string | undefined
+}) {
+  const { t } = useTranslation(['executions', 'common'])
   const navigate = useNavigate()
+  const { timeZone } = useServerTime()
   const [activeTab, setActiveTab] = useState('outputs')
   // The page outlives a switch of run or attempt; the request names both.
   const [logFocus, setLogFocus] = useState<
@@ -138,7 +190,11 @@ export function RunDetailPage() {
   const deleteMutation = useDeleteJob()
   const stopMutation = useStopJob()
 
-  const { attempt: attemptParam } = useSearch({
+  const {
+    panel,
+    compare,
+    with: pickedRun,
+  } = useSearch({
     from: '/_authenticated/execute/$jobId',
   })
   const latest = statusQuery.data
@@ -158,8 +214,38 @@ export function RunDetailPage() {
         ...prev,
         attempt: attempt === latest?.attempt_count ? undefined : attempt,
       }),
+      resetScroll: false,
     })
   }
+
+  /** Opens the plot comparison with another attempt or run. */
+  const compareWith = (target: number | string, plot?: string) => {
+    setActiveTab('outputs')
+    void navigate({
+      to: '/execute/$jobId',
+      params: { jobId },
+      search: (prev) => ({ ...prev, compare: target, plot }),
+      resetScroll: false,
+    })
+  }
+
+  const pickRun = (runId: string) =>
+    void navigate({
+      to: '/execute/$jobId',
+      params: { jobId },
+      search: (prev) => ({ ...prev, with: runId }),
+      replace: true,
+      resetScroll: false,
+    })
+
+  const setCompareOpen = (open: boolean) =>
+    void navigate({
+      to: '/execute/$jobId',
+      params: { jobId },
+      search: (prev) => ({ ...prev, panel: open ? 'compare' : undefined }),
+      replace: true,
+      resetScroll: false,
+    })
 
   // Only a 404 means the attempt is gone: say so and show the latest.
   const pastError = pastAttempt !== null ? pastQuery.error : null
@@ -174,6 +260,7 @@ export function RunDetailPage() {
       params: { jobId },
       search: (prev) => ({ ...prev, attempt: undefined }),
       replace: true,
+      resetScroll: false,
     })
   }, [pastAttempt, pastGone, jobId, navigate, t])
   const { data: fableData } = useFableRetrieve(jobData?.blueprint_id)
@@ -194,7 +281,10 @@ export function RunDetailPage() {
     return () => resetExecutionSelection()
   }, [jobId, resetExecutionSelection])
 
-  const columnsFill = useViewportFill(true, { insetPx: 32 })
+  const columnsFill = useViewportFill(true, {
+    insetPx: 32,
+    ignore: `#${COMPARE_PANEL_ID}`,
+  })
   const isWide = useMedia('(min-width: 1280px)')
   const { defaultLayout: splitLayout, onLayoutChanged: onSplitLayoutChanged } =
     useSplitLayout(STORAGE_KEYS.layout.runDetailSplit)
@@ -209,6 +299,12 @@ export function RunDetailPage() {
     [onSplitLayoutChanged],
   )
   const { data: catalogue } = useBlockCatalogue()
+  const { groups } = useScheduleGroups()
+  const series = useRunSeries(jobId, jobData?.blueprint_id)
+  // The series reaches back only so far; an older run is matched by its workflow.
+  const schedule =
+    series?.schedule ??
+    findGroupByBlueprint(groups, jobData?.blueprint_id)?.current
   // As-run values off the run detail (#640); null on older runs.
   const resolvedConfig = jobData?.resolution ?? undefined
   const blockSettings = useMemo(
@@ -219,11 +315,21 @@ export function RunDetailPage() {
     [runBuilder, catalogue, resolvedConfig],
   )
 
+  const runIdentity = useMemo(
+    () => ({
+      name: fableData?.display_name?.trim() || t('detail.untitledJob'),
+      createdAt: jobData?.created_at ?? '',
+      baseTime: jobData ? runBaseTime(jobData, runBuilder) : null,
+    }),
+    [fableData?.display_name, jobData, runBuilder, t],
+  )
+
   // Sync scroll-to-top before paint — a tall /configure scroll position
   // otherwise clamps into the shorter loading layout and exposes the footer.
+  // Only on arrival: stepping from run to run stays where it is.
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [jobId])
+  }, [])
 
   // A log request ends with the visit to its attempt.
   if (
@@ -234,9 +340,11 @@ export function RunDetailPage() {
     setLogFocus(null)
   }
 
-  // Stop, Restart and Delete act on the latest attempt only.
+  // Stop, Restart and Delete act on the latest attempt only, and never on a
+  // run that is on its way out.
+  const isLocked = pastAttempt !== null || openingRunId !== undefined
   const handleRestart = () => {
-    if (pastAttempt !== null) return
+    if (isLocked) return
     restartMutation.mutate(
       { runId: jobId, attemptCount: latest!.attempt_count },
       {
@@ -265,12 +373,12 @@ export function RunDetailPage() {
   }
 
   const handleStop = () => {
-    if (pastAttempt !== null) return
+    if (isLocked) return
     stopMutation.mutate({ runId: jobId, attemptCount: latest!.attempt_count })
   }
 
   const handleDelete = () => {
-    if (pastAttempt !== null) return
+    if (isLocked) return
     deleteMutation.mutate(
       { runId: jobId, attemptCount: latest!.attempt_count },
       {
@@ -306,7 +414,22 @@ export function RunDetailPage() {
     if (!jobData?.blueprint_id) return
     navigate({
       to: '/configure',
-      search: { fableId: jobData.blueprint_id },
+      search: {
+        fableId: jobData.blueprint_id,
+        version: jobData.blueprint_version,
+        schedule: schedule?.experiment_id,
+      },
+    })
+  }
+
+  const handleTryVariation = () => {
+    if (!jobData) return
+    navigate({
+      to: '/configure',
+      search: {
+        fableId: jobData.blueprint_id,
+        version: jobData.blueprint_version,
+      },
     })
   }
 
@@ -388,6 +511,7 @@ export function RunDetailPage() {
 
   return (
     <div
+      aria-busy={openingRunId !== undefined}
       className={cn(
         // Underscores in arbitrary values emit spaces; `calc(100vh-15rem)`
         // (no spaces) is invalid CSS and silently discarded.
@@ -407,6 +531,9 @@ export function RunDetailPage() {
         onStop={handleStop}
         onDelete={handleDelete}
         onEditConfig={canEditConfig ? handleEditConfig : undefined}
+        onTryVariation={
+          canEditConfig && schedule ? handleTryVariation : undefined
+        }
         onEditMetadata={() => setMetadataOpen(true)}
         isRestartPending={restartMutation.isPending}
         isStopPending={stopMutation.isPending}
@@ -419,6 +546,23 @@ export function RunDetailPage() {
             latest={latest}
             viewed={jobData.attempt_count}
             onSelect={selectAttempt}
+            onCompare={compareWith}
+          />
+        }
+        series={
+          <RunSeriesLine
+            runId={jobId}
+            attempt={pastAttempt ?? undefined}
+            openingRunId={openingRunId}
+            blueprintId={latest.blueprint_id}
+            runName={jobName}
+            isCompleted={latest.status === 'completed'}
+            baseTime={runIdentity.baseTime}
+            isCompareOpen={panel === 'compare'}
+            onCompareOpenChange={setCompareOpen}
+            pickedRunId={typeof compare === 'string' ? compare : pickedRun}
+            onPickRun={pickRun}
+            onComparePair={compareWith}
           />
         }
         lockedReason={
@@ -456,6 +600,9 @@ export function RunDetailPage() {
           // flex-none cancels the inherited flex-1 so the height holds.
           'min-[1280px]:h-[var(--fill-h,calc(100vh_-_17rem))]',
           'min-[1280px]:flex-none min-[1280px]:overflow-hidden',
+          // Only a slow answer dims what is still the previous run.
+          'transition-opacity',
+          openingRunId !== undefined && 'opacity-50 delay-200',
         )}
       >
         <SplitOrStack
@@ -472,6 +619,18 @@ export function RunDetailPage() {
                   completedBlockIds={jobData.completed_block_ids}
                   plannedBlockIds={jobData.planned_block_ids}
                   resolvedConfig={resolvedConfig}
+                  schedule={
+                    schedule && {
+                      label: scheduleTiming(schedule, timeZone),
+                      isEnabled: schedule.enabled,
+                      hint: t('series.openSchedule'),
+                      onOpen: () =>
+                        void navigate({
+                          to: '/schedules/$scheduleId',
+                          params: { scheduleId: schedule.experiment_id },
+                        }),
+                    }
+                  }
                 />
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed py-12 text-center">
@@ -547,6 +706,8 @@ export function RunDetailPage() {
                   <OutputsPanel
                     jobId={jobId}
                     attempt={jobData.attempt_count}
+                    latestAttempt={latest.attempt_count}
+                    run={runIdentity}
                     status={jobData.status}
                     outputs={jobData.outputs}
                     lostTaskIds={jobData.lost_task_ids}

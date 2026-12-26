@@ -21,7 +21,9 @@ const log = createLogger('useResolvedMimes')
 /** An output whose real mime is only knowable by sniffing: it's available,
  * and tagged with an opaque wire mime that no adapter claims but some sniffer
  * might promote (cascade tags raw bytes `application/octet-stream` etc.). */
-export function needsSniff(item: OutputItem): boolean {
+export function needsSniff(
+  item: Pick<OutputItem, 'mimeType' | 'isAvailable'>,
+): boolean {
   return (
     item.isAvailable &&
     resolveAdapter(item.mimeType) === GENERIC_ADAPTER &&
