@@ -355,6 +355,22 @@ describe('configure first-run tutorial', () => {
       .toBeVisible()
   })
 
+  it('Show me waits for the palette while the workflow is validated', async () => {
+    const { screen } = await renderConfigureWithTours()
+    useTutorialsStore.getState().start('configure-first-run')
+    useTutorialsStore.getState().setStep(4)
+    const source = screen.getByRole('button', {
+      name: /^Operational forecast source/,
+    })
+    await expect.element(source).toBeEnabled()
+    useFableBuilderStore.getState().setIsValidating(true)
+    await expect.element(source).toBeDisabled()
+
+    await screen.getByRole('button', { name: 'Show me', exact: true }).click()
+    useFableBuilderStore.getState().setIsValidating(false)
+    await expect.poll(() => blockKinds()).toEqual(['source'])
+  })
+
   it('quitting records dismissed; Help still offers the tour', async () => {
     const { screen } = await renderConfigureWithTours()
 

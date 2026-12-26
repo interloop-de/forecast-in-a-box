@@ -301,13 +301,14 @@ function ActiveTutorial({
       return
     }
     if (!pressShowMe(action)) {
-      showToast.info(t('common.showMeUnavailable'))
+      // A validation disables the palette for a moment.
+      scheduleFollowUp(action)
       return
     }
     if (action.then !== undefined) scheduleFollowUp(action.then)
   }
 
-  /** Poll briefly for a follow-up target (a fresh dialog or tab), then chain. */
+  /** Poll briefly for a target (a fresh dialog or tab, an enabled control), then chain. */
   function scheduleFollowUp(next: ShowMeAction) {
     if (!('within' in next)) return
     cancelFollowUp()
@@ -318,6 +319,7 @@ function ActiveTutorial({
         if (next.then !== undefined) scheduleFollowUp(next.then)
       } else if (++tries >= 20) {
         cancelFollowUp()
+        showToast.info(t('common.showMeUnavailable'))
       }
     }, 100)
   }
